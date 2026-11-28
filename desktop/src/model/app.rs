@@ -351,6 +351,11 @@ impl AppModel {
         true
     }
 
+    /// How the platform names the computer and the menu bar item in user-visible text.
+    pub fn wording(&self) -> crate::platform::Wording {
+        self.platform.wording
+    }
+
     /// The desktop can show the tray icon, read fresh each call (a host can come and go).
     pub fn tray_available(&self) -> bool {
         self.platform.tray.is_available()

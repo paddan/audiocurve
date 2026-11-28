@@ -16,6 +16,7 @@ use egui::{
 
 use crate::i18n::{self, Lang, tr, trf};
 use crate::model::app::AppModel;
+use crate::model::wording::{self, Text};
 use crate::model::hearing::{PauseReason, Phase, StopReason};
 use crate::ui::widgets::{secondary, segmented};
 use crate::ui::{audiogram, theme};
@@ -121,7 +122,7 @@ fn intro(ui: &mut Ui, m: &mut AppModel, v: &View, now: Instant) {
             ui,
             &tr("Sit somewhere quiet. Turn on noise cancellation if your headphones have it."),
         );
-        bullet(ui, &tr("Stop other sound on the Mac."));
+        bullet(ui, &tr(wording::source(m.wording(), Text::StopOtherSound)));
         bullet(
             ui,
             &tr("Turn on Do Not Disturb so alerts don't play during the test."),

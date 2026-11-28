@@ -94,7 +94,17 @@ pub trait Tray {
     }
 }
 
+/// How the user-visible text names the computer and the menu bar item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wording {
+    /// "your Mac", "menu bar", "app icon".
+    Mac,
+    /// "your computer", "system tray", "application menu".
+    Linux,
+}
+
 pub struct Platform {
+    pub wording: Wording,
     pub audio: Box<dyn Audio>,
     pub volume: Box<dyn Volume>,
     pub tone: Box<dyn TestTone>,

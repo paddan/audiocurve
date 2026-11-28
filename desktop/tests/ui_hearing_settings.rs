@@ -355,3 +355,19 @@ fn settings_disables_the_menu_bar_toggle_without_a_tray_host() {
     h.run();
     assert!(h.state().settings.show_in_menu_bar, "a disabled toggle changes nothing");
 }
+
+#[test]
+fn linux_wording_shows_in_settings() {
+    let lock = LANG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    i18n::set_lang(Lang::En);
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProfileStore::new(dir.path().to_path_buf());
+    let (mut p, _c) = fake();
+    p.wording = audiocurve_app::platform::Wording::Linux;
+    let m = AppModel::new(p, store, Launch { from_login_item: false }, Instant::now());
+    let h = settings_harness(m);
+    h.get_by_label("Show in system tray");
+    assert!(h.query_by_label("Show in menu bar").is_none());
+    h.get_by_label("AudioCurve keeps processing what your computer plays when its window is closed.");
+    drop(lock);
+}

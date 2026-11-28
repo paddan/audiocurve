@@ -1,4 +1,6 @@
 use audiocurve_app::i18n::{Lang, lang, set_lang, tr, trf};
+use audiocurve_app::model::wording::{Text, source};
+use audiocurve_app::platform::Wording;
 use std::sync::Mutex;
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -125,5 +127,30 @@ fn the_german_capture_prompt_is_formal() {
     assert_eq!(
         de,
         "AudioCurve bearbeitet den Ton, den Ihr Mac wiedergibt, damit er zu Ihrem Gehör passt."
+    );
+}
+
+#[test]
+fn every_linux_wording_is_translated() {
+    for t in Text::ALL {
+        let key = source(Wording::Linux, t);
+        for lang in NON_ENGLISH {
+            let v = value(key, lang);
+            assert!(!v.is_empty() && v != key, "{t:?} {lang}: {v:?}");
+        }
+    }
+}
+
+#[test]
+fn mac_wording_is_unchanged() {
+    assert_eq!(
+        source(Wording::Mac, Text::BackgroundExplain),
+        "AudioCurve keeps processing what your Mac plays when its window is closed."
+    );
+    assert_eq!(source(Wording::Mac, Text::StopOtherSound), "Stop other sound on the Mac.");
+    assert_eq!(source(Wording::Mac, Text::ShowInMenuBar), "Show in menu bar");
+    assert_eq!(
+        source(Wording::Mac, Text::ReopenFromIcon),
+        "Open AudioCurve from its app icon to get back to the window."
     );
 }

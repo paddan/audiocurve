@@ -1169,6 +1169,52 @@
         }
       }
     },
+    "AudioCurve keeps processing what your computer plays when its window is closed.": {
+      "localizations": {
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AudioCurve fortsätter att behandla det datorn spelar även när fönstret är stängt."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AudioCurve bliver ved med at behandle det, din computer afspiller, når vinduet er lukket."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AudioCurve fortsetter å behandle det datamaskinen spiller av når vinduet er lukket."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AudioCurve käsittelee tietokoneen toistamaa ääntä myös ikkunan ollessa suljettuna."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AudioCurve bearbeitet weiter, was dein Computer wiedergibt, auch wenn das Fenster geschlossen ist."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AudioCurve continue de traiter ce que lit votre ordinateur lorsque sa fenêtre est fermée."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AudioCurve sigue procesando lo que reproduce tu ordenador cuando su ventana está cerrada."
+          }
+        }
+      }
+    },
     "AudioCurve on": {
       "localizations": {
         "sv": {
@@ -4500,6 +4546,52 @@
         }
       }
     },
+    "Open AudioCurve from the application menu to get back to the window.": {
+      "localizations": {
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öppna AudioCurve från programmenyn för att komma tillbaka till fönstret."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åbn AudioCurve fra programmenuen for at komme tilbage til vinduet."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne AudioCurve fra programmenyen for å komme tilbake til vinduet."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Palaa ikkunaan avaamalla AudioCurve sovellusvalikosta."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffne AudioCurve über das Anwendungsmenü, um zum Fenster zurückzukehren."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrez AudioCurve depuis le menu des applications pour revenir à la fenêtre."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre AudioCurve desde el menú de aplicaciones para volver a la ventana."
+          }
+        }
+      }
+    },
     "Open AudioCurve…": {
       "localizations": {
         "sv": {
@@ -6025,6 +6117,52 @@
         }
       }
     },
+    "Show in system tray": {
+      "localizations": {
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visa i systemfältet"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis i systembakken"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis i systemkurven"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Näytä ilmoitusalueella"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im Systembereich anzeigen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher dans la zone de notification"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar en la bandeja del sistema"
+          }
+        }
+      }
+    },
     "Sit somewhere quiet. Turn on noise cancellation if your headphones have it.": {
       "localizations": {
         "da": {
@@ -6436,6 +6574,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Stoppa annat ljud på datorn."
+          }
+        }
+      }
+    },
+    "Stop other sound on the computer.": {
+      "localizations": {
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppa annat ljud på datorn."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop anden lyd på computeren."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopp annen lyd på datamaskinen."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pysäytä muut äänet tietokoneella."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beenden Sie andere Tonwiedergabe auf dem Computer."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arrêtez tout autre son sur l’ordinateur."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detén cualquier otro sonido en el ordenador."
           }
         }
       }

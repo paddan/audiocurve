@@ -21,6 +21,7 @@ use super::{Platform, Tray};
 /// on the main thread once the event loop runs. Builds no route and touches no volume.
 pub fn mac_platform(waker: Arc<dyn Fn() + Send + Sync>, tray: Box<dyn Tray>) -> Platform {
     Platform {
+        wording: super::Wording::Mac,
         audio: Box::new(audio::MacAudio::new(waker)),
         volume: Box::new(volume::MacVolume),
         tone: Box::new(tone::MacTestTone::new()),

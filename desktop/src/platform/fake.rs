@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use super::{
     Activity, Audio, Platform, PlatformEvent, System, TestTone, Tray, TrayIconState, Volume,
+    Wording,
 };
 use crate::engine::{Engine, SharedEngine};
 use crate::model::menu::{MenuAction, MenuItem};
@@ -315,6 +316,7 @@ pub fn fake() -> (Platform, FakeControl) {
     }));
     let c = FakeControl(state);
     let platform = Platform {
+        wording: Wording::Mac,
         audio: Box::new(FakeAudio(c.clone())),
         volume: Box::new(FakeVolume(c.clone())),
         tone: Box::new(FakeTone(c.clone())),

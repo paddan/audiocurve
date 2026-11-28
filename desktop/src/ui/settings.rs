@@ -8,6 +8,7 @@ use egui::{
 
 use crate::i18n::tr;
 use crate::model::app::AppModel;
+use crate::model::wording::{self, Text};
 use crate::ui::widgets::secondary;
 
 /// Width of the window, as in Swift.
@@ -82,7 +83,7 @@ pub fn contents(ui: &mut Ui, m: &mut AppModel) {
             explain(
                 ui,
                 tr(if m.settings.background_processing {
-                    "AudioCurve keeps processing what your Mac plays when its window is closed."
+                    wording::source(m.wording(), Text::BackgroundExplain)
                 } else {
                     "AudioCurve processes sound only while its window is open and Bypass is off. Closing the window quits AudioCurve."
                 }),
@@ -93,7 +94,10 @@ pub fn contents(ui: &mut Ui, m: &mut AppModel) {
             if ui
                 .add_enabled(
                     tray_available,
-                    egui::Checkbox::new(&mut menu_bar, tr("Show in menu bar")),
+                    egui::Checkbox::new(
+                        &mut menu_bar,
+                        tr(wording::source(m.wording(), Text::ShowInMenuBar)),
+                    ),
                 )
                 .changed()
             {
@@ -104,7 +108,7 @@ pub fn contents(ui: &mut Ui, m: &mut AppModel) {
             } else if !m.settings.show_in_menu_bar {
                 explain(
                     ui,
-                    tr("Open AudioCurve from its app icon to get back to the window."),
+                    tr(wording::source(m.wording(), Text::ReopenFromIcon)),
                 );
             }
             if m.mode().offers_launch_at_login() {
