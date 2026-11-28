@@ -20,22 +20,22 @@ Rows not met: 0.
 | Treble gain rise inside a 150 ms /s/ (report only, 5) | steep/speech/sibilant_gain_rise_db | 0.42 | 0.07 | -0.35 | met |
 | Treble gain rise inside a 150 ms /s/ (report only, 5) | mild/music/sibilant_gain_rise_db | 0.05 | 0.01 | -0.04 | met |
 | Treble gain rise inside a 150 ms /s/ (report only, 5) | mild/speech/sibilant_gain_rise_db | 0.21 | 0.04 | -0.17 | met |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_250_m6 | -104.69 | -105.64 | -0.95 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_250_m6 | -104.37 | -105.02 | -0.65 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/thdn_250_m6 | -105.62 | -106.18 | -0.56 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_250_m6 | -105.60 | -105.78 | -0.18 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_1000_m6 | -104.92 | -108.91 | -3.99 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_1000_m6 | -104.93 | -106.73 | -1.80 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/thdn_1000_m6 | -114.07 | -112.24 | +1.83 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_1000_m6 | -114.07 | -113.91 | +0.16 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_4000_m6 | -96.98 | -113.50 | -16.52 | met |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_4000_m6 | -96.99 | -105.09 | -8.10 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_250_m6 | -104.69 | -120.00 | -15.31 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_250_m6 | -104.37 | -120.00 | -15.63 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/thdn_250_m6 | -105.62 | -120.00 | -14.38 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_250_m6 | -105.60 | -120.00 | -14.40 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_1000_m6 | -104.92 | -120.00 | -15.08 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_1000_m6 | -104.93 | -120.00 | -15.07 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/thdn_1000_m6 | -114.07 | -120.00 | -5.93 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_1000_m6 | -114.07 | -120.00 | -5.93 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_4000_m6 | -96.98 | -116.92 | -19.94 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_4000_m6 | -96.99 | -106.31 | -9.32 | met |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/thdn_4000_m6 | -119.34 | -120.00 | -0.66 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_4000_m6 | -119.29 | -119.23 | +0.06 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_4000_m6 | -119.29 | -120.00 | -0.71 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/imd_smpte_m6 | -62.29 | -78.21 | -15.92 | met |
 | THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/imd_smpte_m6 | -62.29 | -78.72 | -16.43 | met |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/imd_smpte_m6 | -63.55 | -78.00 | -14.45 | met |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/imd_smpte_m6 | -63.55 | -78.11 | -14.56 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/imd_smpte_m6 | -63.55 | -77.99 | -14.44 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/imd_smpte_m6 | -63.55 | -78.09 | -14.54 | met |
 | THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/imd_ccif_m6 | -120.00 | -120.00 | +0.00 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/imd_ccif_m6 | -119.43 | -120.00 | -0.57 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/imd_ccif_m6 | -120.00 | -120.00 | +0.00 | equal (below -100 dB) |
@@ -72,7 +72,7 @@ Rows not met: 0.
 | imd_ccif_m20 | -120.00 | -120.00 | - |
 | imd_ccif_m6 | -120.00 | -120.00 | - |
 | imd_smpte_m20 | -120.00 | -120.00 | - |
-| imd_smpte_m6 | -78.11 | -78.00 | - |
+| imd_smpte_m6 | -78.09 | -77.99 | - |
 | isp_over_db | -0.20 | -0.20 | - |
 | lowhigh_diff_db | 6.08 | 4.79 | - |
 | safety_active_pct | 100.00 | 100.00 | 100.00 |
@@ -81,15 +81,15 @@ Rows not met: 0.
 | safety_output_gain_db | -12.00 | -8.00 | -10.00 |
 | sibilant_gain_rise_db | 0.04 | 0.01 | - |
 | speech_burst_hold_db | 0.42 | 0.24 | - |
-| thdn_1000_m20 | -116.17 | -114.76 | - |
-| thdn_1000_m40 | -117.19 | -115.30 | - |
-| thdn_1000_m6 | -113.91 | -112.24 | - |
-| thdn_250_m20 | -104.20 | -104.52 | - |
-| thdn_250_m40 | -103.82 | -103.82 | - |
-| thdn_250_m6 | -105.78 | -106.18 | - |
+| thdn_1000_m20 | -120.00 | -120.00 | - |
+| thdn_1000_m40 | -120.00 | -120.00 | - |
+| thdn_1000_m6 | -120.00 | -120.00 | - |
+| thdn_250_m20 | -120.00 | -120.00 | - |
+| thdn_250_m40 | -120.00 | -120.00 | - |
+| thdn_250_m6 | -120.00 | -120.00 | - |
 | thdn_4000_m20 | -120.00 | -120.00 | - |
 | thdn_4000_m40 | -120.00 | -120.00 | - |
-| thdn_4000_m6 | -119.23 | -120.00 | - |
+| thdn_4000_m6 | -120.00 | -120.00 | - |
 | tilt_db_per_oct | 2.72 | 2.44 | - |
 
 ## steep
@@ -99,7 +99,7 @@ Rows not met: 0.
 | gainmod_hf | 0.63 | 0.23 | - |
 | imd_ccif_m20 | -120.00 | -120.00 | - |
 | imd_ccif_m6 | -120.00 | -120.00 | - |
-| imd_smpte_m20 | -83.94 | -82.60 | - |
+| imd_smpte_m20 | -83.92 | -82.63 | - |
 | imd_smpte_m6 | -78.72 | -78.21 | - |
 | isp_over_db | -0.20 | -0.20 | - |
 | lowhigh_diff_db | 5.21 | 4.72 | - |
@@ -109,13 +109,13 @@ Rows not met: 0.
 | safety_output_gain_db | -25.00 | -17.00 | -21.00 |
 | sibilant_gain_rise_db | 0.07 | 0.02 | - |
 | speech_burst_hold_db | 0.70 | 0.41 | - |
-| thdn_1000_m20 | -115.56 | -115.93 | - |
-| thdn_1000_m40 | -118.10 | -117.05 | - |
-| thdn_1000_m6 | -106.73 | -108.91 | - |
-| thdn_250_m20 | -101.75 | -104.24 | - |
-| thdn_250_m40 | -103.56 | -103.91 | - |
-| thdn_250_m6 | -105.02 | -105.64 | - |
-| thdn_4000_m20 | -119.80 | -120.00 | - |
+| thdn_1000_m20 | -120.00 | -120.00 | - |
+| thdn_1000_m40 | -120.00 | -120.00 | - |
+| thdn_1000_m6 | -120.00 | -120.00 | - |
+| thdn_250_m20 | -120.00 | -120.00 | - |
+| thdn_250_m40 | -120.00 | -120.00 | - |
+| thdn_250_m6 | -120.00 | -120.00 | - |
+| thdn_4000_m20 | -120.00 | -120.00 | - |
 | thdn_4000_m40 | -120.00 | -120.00 | - |
-| thdn_4000_m6 | -105.09 | -113.50 | - |
+| thdn_4000_m6 | -106.31 | -116.92 | - |
 | tilt_db_per_oct | 2.57 | 2.50 | - |

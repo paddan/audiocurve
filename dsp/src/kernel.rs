@@ -216,8 +216,10 @@ struct Activity {
     ring: [Vec<f32>; 2],
     pos: usize,
     dry: [Vec<f32>; 2],
-    g: f32,
-    step: f32,
+    /// Fade position in samples, 0 (dry) ..= `fade_len` (processed). An integer, so the fade
+    /// lasts exactly `fade_len` samples at every rate (an f32 step sum ends early).
+    k: u32,
+    fade_len: u32,
     init: bool,
 }
 
@@ -229,8 +231,8 @@ impl Activity {
             ring: [vec![0.0; latency + 1], vec![0.0; latency + 1]],
             pos: 0,
             dry: [vec![0.0; max_frames], vec![0.0; max_frames]],
-            g: 1.0,
-            step: (1.0 / (Self::FADE_S * fs)) as f32,
+            k: 0,
+            fade_len: ((Self::FADE_S * fs).round() as u32).max(1),
             init: false,
         }
     }
@@ -246,7 +248,7 @@ impl Activity {
     /// True once the fade to inactive is complete (or the kernel started inactive): the
     /// output is the dry input only.
     fn fully_dry(&self) -> bool {
-        self.init && self.g == 0.0
+        self.init && self.k == 0
     }
 
     /// Keep a copy of the (sanitized) input before processing.
@@ -257,9 +259,9 @@ impl Activity {
 
     /// Mix the processed `l`/`r` with the delayed dry input.
     fn mix(&mut self, active: bool, l: &mut [f32], r: &mut [f32]) {
-        let target = if active { 1.0 } else { 0.0 };
+        let target = if active { self.fade_len } else { 0 };
         if !self.init {
-            self.g = target;
+            self.k = target;
             self.init = true;
         }
         let len = self.ring[0].len();
@@ -270,11 +272,13 @@ impl Activity {
             let o = if p + 1 == len { 0 } else { p + 1 };
             let (dl, dr) = (self.ring[0][o], self.ring[1][o]);
             self.pos = o;
-            if self.g != target {
-                self.g = if self.g < target { (self.g + self.step).min(target) } else { (self.g - self.step).max(target) };
+            if self.k < target {
+                self.k += 1;
+            } else if self.k > target {
+                self.k -= 1;
             }
-            let g = self.g;
-            if g < 1.0 {
+            if self.k < self.fade_len {
+                let g = self.k as f32 / self.fade_len as f32;
                 l[i] = g * l[i] + (1.0 - g) * dl;
                 r[i] = g * r[i] + (1.0 - g) * dr;
             }

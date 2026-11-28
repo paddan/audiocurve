@@ -129,6 +129,15 @@ Latenskompensation räcker inte för ett ljudlöst byte. Filterbanken är ett LR
 
 **Acceptanskriterium.** Testsviten kompilerar och passerar med och utan `--release`. Mätrapporten visar THD+N, brusgolv, toppar mellan sampel och latens för varje samplingsfrekvens, med absoluta gränser enligt avsnitt 8.
 
+**Status: implementerat, utom mätrapporten per samplingsfrekvens.**
+
+- `assert_no_alloc` används utan standardfunktionen `disable_release`. `cargo test --release` kompilerar och passerar, och allokeringskontrollen körs även i release.
+- Nya [sample_rates.rs](../../../dsp/tests/sample_rates.rs) kör vid 44,1, 48, 96 och 192 kHz. Testerna kontrollerar taket för sampeltoppar och toppar mellan sampel, latens och bypassfördröjning, taket under båda övertoningarna, övertoningens exakta längd och THD+N.
+- **Fynd: brus som växte med samplingsfrekvensen.** Med f32-tillstånd i biquadfiltren var THD+N för en ton på −20 dBFS vid 100 Hz −101 dB vid 48 kHz, −90 dB vid 96 kHz och −80 dB vid 192 kHz. Med f64-tillstånd ligger värdet kring −142 dB vid alla frekvenser. Testet har en preliminär gräns på −110 dB i väntan på avsnitt 8. Prestandatestet tar 1,19 s mot 1,11 s.
+- **Fynd: övertoningen hade inte exakt längd.** Ett f32-steg per sampel summerade avrundningsfel. Vid 96 kHz blev övertoningen för lång och vid 192 kHz cirka 48 sampel för kort. Nu räknar en heltalsräknare exakt 50 ms vid alla frekvenser.
+- Mätrapporten är omgenererad vid 48 kHz. Alla rader uppfylls och inget mätetal blev sämre. THD+N vid 250 Hz gick från ungefär −104 dB till mätgolvet −120 dB.
+- Mätrapporten innehåller fortfarande bara 48 kHz. Att utöka den till fler samplingsfrekvenser kräver de absoluta gränserna i avsnitt 8.
+
 ## 8. Verifiera prestandan för den avsedda utrustningen
 
 **Hörapparater.** DSP-taket anges i dBFS. För att bedöma högsta ljudtryck vid örat måste den avsedda kombinationen av utgång, volyminställning och hörtelefon vara känd. Projektet beskriver hörseltestet som okalibrerat. Specificera hårdvarukombination och akustiska acceptansgränser före mätning. Dokumentera sedan bland annat maximal akustisk utnivå och förstärkning med kopplare eller öronsimulator enligt tillämplig metod. [Projektets produktbeskrivning](../../../README.md) · [IEC 60118-0:2022](https://webstore.iec.ch/en/publication/62974)

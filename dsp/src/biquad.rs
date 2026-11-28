@@ -1,10 +1,10 @@
 //! Transposed direct form II biquad with RBJ cookbook coefficients.
-//! Coefficients are f64; state is f32-stored but accumulated in f64 per step, and flushed to
-//! zero below `denormal::FLUSH` so a decay never runs through subnormals.
+//! Coefficients and state are f64: with f32 state the low crossovers, far below the sample
+//! rate, added noise that grew 6 dB per doubling of the rate (THD+N -80 dB at 100 Hz and
+//! 192 kHz, now about -140 dB at every rate). The state is flushed to zero below
+//! `denormal::FLUSH` so a decay never runs through subnormals.
 
-use crate::denormal::FLUSH as FLUSH_F64;
-
-const FLUSH: f32 = FLUSH_F64 as f32;
+use crate::denormal::FLUSH;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Biquad {
@@ -13,8 +13,8 @@ pub struct Biquad {
     b2: f64,
     a1: f64,
     a2: f64,
-    z1: f32,
-    z2: f32,
+    z1: f64,
+    z2: f64,
 }
 
 impl Biquad {
@@ -55,9 +55,9 @@ impl Biquad {
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
         let xd = x as f64;
-        let y = self.b0 * xd + self.z1 as f64;
-        self.z1 = (self.b1 * xd - self.a1 * y + self.z2 as f64) as f32;
-        self.z2 = (self.b2 * xd - self.a2 * y) as f32;
+        let y = self.b0 * xd + self.z1;
+        self.z1 = self.b1 * xd - self.a1 * y + self.z2;
+        self.z2 = self.b2 * xd - self.a2 * y;
         // Both together: flushing one alone re-excites the other and sustains a limit cycle
         // just above the threshold.
         if self.z1.abs() < FLUSH && self.z2.abs() < FLUSH {
