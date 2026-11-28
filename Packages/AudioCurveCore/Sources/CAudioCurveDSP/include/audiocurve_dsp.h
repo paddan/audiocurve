@@ -12,7 +12,7 @@ typedef struct { double gain_soft_db, gain_loud_db, compression_ratio; } ac_band
 typedef struct {
     ac_band_fitting left[12], right[12];            // speech fitting
     ac_band_fitting music_left[12], music_right[12]; // music fitting
-    double mpo_dbfs;        // -20..-1
+    double mpo_dbfs;        // -20..-1; per channel (unlinked), while active and through the 50 ms fade
     double output_gain_db;  // -48..+12, applied before the limiter
     // auto_mode = 0: 1 = Speech (speech fitting, slow detector 40/400 ms), 0 = Music (music fitting,
     // slow detector 50/1500 ms); fast detector 2/50 ms in both, jump 8 dB. NaN counts as 1.
