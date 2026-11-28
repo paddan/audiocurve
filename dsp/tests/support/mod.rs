@@ -126,3 +126,51 @@ pub fn thd_n_db(x: &[f32], f: f64, fs: f64) -> f64 {
     }
     10.0 * (pr / ps).log10()
 }
+
+/// Deterministic pseudo-random in [0, 1).
+pub struct Lcg(u64);
+impl Lcg {
+    pub fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Speech-like: voiced syllables (150–300 ms) separated by 50–250 ms pauses at a -60 dBFS
+/// noise floor, with a longer phrase pause every ~2 s.
+pub fn speechlike(secs: f64, fs: f64) -> Vec<f32> {
+    let n = (secs * fs) as usize;
+    let mut x = vec![0f32; n];
+    let mut rng = Lcg(7);
+    let mut t = 0usize;
+    let mut since_phrase = 0.0;
+    while t < n {
+        let syl = ((0.15 + 0.15 * rng.next()) * fs) as usize;
+        let f0 = 110.0 + 60.0 * rng.next();
+        for k in 0..syl.min(n - t) {
+            let w = (std::f64::consts::PI * k as f64 / syl as f64).sin();
+            let ph = 2.0 * std::f64::consts::PI * f0 * (t + k) as f64 / fs;
+            let v: f64 = (1..8).map(|h| (h as f64 * ph).sin() / h as f64).sum();
+            x[t + k] = (0.2 * w * v) as f32;
+        }
+        t += syl;
+        since_phrase += syl as f64 / fs;
+        let pause = if since_phrase > 2.0 { since_phrase = 0.0; 0.5 } else { 0.05 + 0.2 * rng.next() };
+        t += (pause * fs) as usize;
+    }
+    for v in x.iter_mut() { *v += (0.001 * (rng.next() - 0.5)) as f32; }
+    x
+}
+
+/// Music-like: a sustained chord with a drum-like 2 Hz accent (dips stay within ~8 dB).
+pub fn musiclike(secs: f64, fs: f64) -> Vec<f32> {
+    let n = (secs * fs) as usize;
+    (0..n).map(|i| {
+        let t = i as f64 / fs;
+        let chord: f64 = [196.0, 247.0, 294.0, 392.0].iter().map(|f| (2.0 * std::f64::consts::PI * f * t).sin()).sum();
+        let beat = (t * 2.0).fract();
+        let env = 0.4 + 0.6 * (-beat * 8.0).exp();
+        (0.08 * env * chord) as f32
+    }).collect()
+}
+

@@ -350,14 +350,23 @@ impl Dsp {
             capture.put_in(base, cl, cr);
             let (rms, peak) = self.in_meter.update(cl, cr);
             meters.store_in(rms, peak);
-            self.classifier.process(cl, cr);
-            let speech = self.classifier.speech() as f64;
-            meters.store_speech(speech as f32);
-            let weight = if p.auto_mode >= 0.5 { speech } else { if p.speech_weight.is_nan() { 1.0 } else { p.speech_weight.clamp(0.0, 1.0) } };
-            let timing = blend_timing(weight);
-            // pre_process: identity (reserved for v2)
-            let red_l = self.ears[0].run(cl, &p.left, &p.music_left, weight, &timing, band_ceiling);
-            let red_r = self.ears[1].run(cr, &p.right, &p.music_right, weight, &timing, band_ceiling);
+            // The bands run per classifier frame: a frame uses the speech value decided by the
+            // frames before it, so when the weight changes depends on the signal's timeline,
+            // never on the host's block size.
+            let (mut red_l, mut red_r) = (0f32, 0f32);
+            let mut s = 0;
+            while s < cl.len() {
+                let e = (s + self.classifier.frames_to_boundary()).min(cl.len());
+                let speech = self.classifier.speech() as f64;
+                let weight = if p.auto_mode >= 0.5 { speech } else if p.speech_weight.is_nan() { 1.0 } else { p.speech_weight.clamp(0.0, 1.0) };
+                let timing = blend_timing(weight);
+                self.classifier.process(&cl[s..e], &cr[s..e]);
+                // pre_process: identity (reserved for v2)
+                red_l = red_l.max(self.ears[0].run(&mut cl[s..e], &p.left, &p.music_left, weight, &timing, band_ceiling));
+                red_r = red_r.max(self.ears[1].run(&mut cr[s..e], &p.right, &p.music_right, weight, &timing, band_ceiling));
+                s = e;
+            }
+            meters.store_speech(self.classifier.speech());
             self.output_gain.apply(p.output_gain_db, cl, cr);
             // Defence in depth: never feed a non-finite value to the limiter. Drop the
             // chunk and restart every filter/envelope from a clean state.

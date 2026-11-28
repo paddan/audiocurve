@@ -730,3 +730,38 @@ fn bypass_toggles_glide_without_gaps_or_jumps() {
     assert!(max_step < 1.2 * sine_step, "step {max_step} vs {sine_step}");
     assert!(l[lat..].chunks(512).all(|c| c.iter().any(|v| *v != 0.0)), "an empty block");
 }
+
+/// Auto mode with clearly different speech and music fittings, over a signal whose
+/// classification moves (music, then speech).
+fn auto_render(blocks: &[usize]) -> (Vec<f32>, Vec<f32>) {
+    let mut p = Params::unity();
+    p.auto_mode = 1.0;
+    p.left = [fit(30.0, 10.0, 3.0); 12];
+    p.right = p.left;
+    p.music_left = [fit(5.0, 5.0, 1.0); 12];
+    p.music_right = p.music_left;
+    let mut x = musiclike(5.0, FS);
+    x.extend(speechlike(5.0, FS));
+    let y: Vec<f32> = x.iter().map(|v| 0.7 * v).collect();
+    let h = Handle::new(FS, 512).unwrap();
+    h.set_params(&p);
+    let (mut l, mut r) = (x, y);
+    let (mut pos, mut k) = (0, 0);
+    while pos < l.len() {
+        let end = (pos + blocks[k % blocks.len()]).min(l.len());
+        unsafe { h.process(&mut l[pos..end], &mut r[pos..end]) };
+        pos = end;
+        k += 1;
+    }
+    (l, r)
+}
+
+#[test]
+fn auto_mode_output_does_not_depend_on_the_block_size() {
+    let (rl, rr) = auto_render(&[512]);
+    for blocks in [&[480][..], &[37, 511, 1, 1000, 129, 64][..]] {
+        let (l, r) = auto_render(blocks);
+        let first = (0..l.len()).find(|&i| l[i] != rl[i] || r[i] != rr[i]);
+        assert!(first.is_none(), "blocks {blocks:?}: first difference at sample {}", first.unwrap());
+    }
+}

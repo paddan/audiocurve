@@ -85,6 +85,13 @@ Latenskompensation räcker inte för ett ljudlöst byte. Filterbanken är ett LR
 - Kör samma tal- och musikexempel med normal och omvänd polaritet i höger kanal. Klassificerarens talvikt ska följa samma förlopp i båda körningarna.
 - Rendera samma stereosignal med skilda tal- och musikprofiler, först med fasta block och sedan med växlande och udda blockstorlekar. Jämför utsignalerna sampel för sampel, även där klassificeringen växlar.
 
+**Status: implementerat.**
+
+- Klassificeraren räknar medeleffekten av de två kanalerna, `(L² + R²)/2`, i stället för effekten av deras summa. Med två identiska kanaler blir värdet detsamma som förut.
+- Kärnan delar varje block vid klassificerarens ramgränser (10 ms). Varje del bearbetas med talvikten från de ramar som avslutats före den, och därefter klassificeras delen. Ett nytt beslut påverkar därför ljudet från nästa ram.
+- Prestandatestet är oförändrat: 1,11 s mot 1,12 s före ändringen.
+- Tester: `inverted_polarity_in_one_channel_classifies_the_same` ([classifier.rs](../../../dsp/tests/classifier.rs)) kräver identisk talvikt efter varje block. `auto_mode_output_does_not_depend_on_the_block_size` ([kernel.rs](../../../dsp/tests/kernel.rs)) renderar musik följt av tal i autoläge med block om 512, 480 och växlande storlekar (37, 511, 1, 1000, 129, 64) och kräver sampelidentisk utsignal. Före ändringen skilde sig utsignalen från sampel 239 920. Tal- och musiksignalerna ligger nu i de delade testhjälparna.
+
 ## 5. Undvik subnormala tal i ljudtråden
 
 **Prioritet medel inför porten till Linux och Windows.** Ingen del av kedjan hanterar subnormala tal. Vid digital tystnad klingar biquadfiltrens tillstånd (f32) och kompressorernas effektmedelvärde (f64) av mot subnormala värden. Apple Silicon räknar med dem utan märkbar kostnad. På x86 kan varje operation bli mångfalt långsammare, vilket med 12 kompressorer och 99 filtersektioner per öra kan ge ljudavbrott i början av en paus. [Biquad](../../../dsp/src/biquad.rs) · [Kompressorn](../../../dsp/src/compressor.rs)
