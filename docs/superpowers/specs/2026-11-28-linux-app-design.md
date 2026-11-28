@@ -1,7 +1,7 @@
 # Linux app: AudioCurve on PipeWire
 
 Date: 2026-11-28
-Status: draft, awaiting the user's approval
+Status: approved by the user (2026-11-28)
 
 ## Intent
 
