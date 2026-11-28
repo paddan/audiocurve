@@ -147,8 +147,14 @@ fn mac_wording_is_unchanged() {
         source(Wording::Mac, Text::BackgroundExplain),
         "AudioCurve keeps processing what your Mac plays when its window is closed."
     );
-    assert_eq!(source(Wording::Mac, Text::StopOtherSound), "Stop other sound on the Mac.");
-    assert_eq!(source(Wording::Mac, Text::ShowInMenuBar), "Show in menu bar");
+    assert_eq!(
+        source(Wording::Mac, Text::StopOtherSound),
+        "Stop other sound on the Mac."
+    );
+    assert_eq!(
+        source(Wording::Mac, Text::ShowInMenuBar),
+        "Show in menu bar"
+    );
     assert_eq!(
         source(Wording::Mac, Text::ReopenFromIcon),
         "Open AudioCurve from its app icon to get back to the window."

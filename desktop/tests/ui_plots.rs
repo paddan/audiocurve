@@ -232,11 +232,8 @@ fn segmented_control_fits_a_narrow_column() {
         .build_ui_state(
             |ui, (mode, width): &mut (u8, f32)| {
                 ui.set_max_width(180.0);
-                let r = widgets::segmented(
-                    ui,
-                    mode,
-                    &[(0, "Sprache"), (1, "Musiikki"), (2, "Auto")],
-                );
+                let r =
+                    widgets::segmented(ui, mode, &[(0, "Sprache"), (1, "Musiikki"), (2, "Auto")]);
                 *width = r.rect.width();
             },
             (0u8, 0.0f32),

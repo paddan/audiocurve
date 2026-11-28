@@ -16,8 +16,8 @@ use egui::{
 
 use crate::i18n::{self, Lang, tr, trf};
 use crate::model::app::AppModel;
-use crate::model::wording::{self, Text};
 use crate::model::hearing::{PauseReason, Phase, StopReason};
+use crate::model::wording::{self, Text};
 use crate::ui::widgets::{secondary, segmented};
 use crate::ui::{audiogram, theme};
 

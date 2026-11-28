@@ -633,7 +633,10 @@ fn no_tray_host_hides_the_tray_but_keeps_the_saved_setting() {
     assert!(!c.tray_visible());
     assert!(!m.tray_shown());
     assert!(!m.tray_available());
-    assert!(m.settings.show_in_menu_bar, "the saved choice is not overwritten");
+    assert!(
+        m.settings.show_in_menu_bar,
+        "the saved choice is not overwritten"
+    );
     c.set_tray_available(true);
     t += Duration::from_millis(250);
     m.tick(t);
