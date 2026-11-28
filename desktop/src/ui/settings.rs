@@ -89,13 +89,19 @@ pub fn contents(ui: &mut Ui, m: &mut AppModel) {
             );
             ui.separator();
             let mut menu_bar = m.settings.show_in_menu_bar;
+            let tray_available = m.tray_available();
             if ui
-                .checkbox(&mut menu_bar, tr("Show in menu bar"))
+                .add_enabled(
+                    tray_available,
+                    egui::Checkbox::new(&mut menu_bar, tr("Show in menu bar")),
+                )
                 .changed()
             {
                 m.set_show_in_menu_bar(menu_bar);
             }
-            if !m.settings.show_in_menu_bar {
+            if !tray_available {
+                explain(ui, tr("This desktop shows no system tray icons."));
+            } else if !m.settings.show_in_menu_bar {
                 explain(
                     ui,
                     tr("Open AudioCurve from its app icon to get back to the window."),

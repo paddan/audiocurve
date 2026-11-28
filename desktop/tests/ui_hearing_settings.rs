@@ -343,3 +343,15 @@ fn settings_toggles_change_the_settings() {
     assert!(!h.state().settings.background_processing);
     assert!(!h.state().launch_at_login());
 }
+
+#[test]
+fn settings_disables_the_menu_bar_toggle_without_a_tray_host() {
+    let (f, mut m) = model(Lang::En);
+    f.control.set_tray_available(false);
+    m.tick(f.t + Duration::from_millis(250));
+    let mut h = settings_harness(m);
+    h.get_by_label("This desktop shows no system tray icons.");
+    h.get_by_label("Show in menu bar").click();
+    h.run();
+    assert!(h.state().settings.show_in_menu_bar, "a disabled toggle changes nothing");
+}

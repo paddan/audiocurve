@@ -114,6 +114,7 @@ struct FakeState {
     event_log: Vec<String>,
     menu: Vec<MenuItem>,
     tray_visible: bool,
+    tray_available: bool,
     /// Every icon the app gave the tray, in order.
     tray_icons: Vec<TrayIconState>,
     dock_icon: Option<bool>,
@@ -215,6 +216,11 @@ impl FakeControl {
         self.0.borrow().tray_visible
     }
 
+    /// Whether the desktop can show a tray icon (default true).
+    pub fn set_tray_available(&self, on: bool) {
+        self.0.borrow_mut().tray_available = on;
+    }
+
     /// Every menu bar icon the app set, in order.
     pub fn tray_icons(&self) -> Vec<TrayIconState> {
         self.0.borrow().tray_icons.clone()
@@ -302,6 +308,7 @@ pub fn fake() -> (Platform, FakeControl) {
         event_log: Vec::new(),
         menu: Vec::new(),
         tray_visible: true,
+        tray_available: true,
         tray_icons: Vec::new(),
         dock_icon: None,
         clicks: Vec::new(),
@@ -545,6 +552,10 @@ impl Tray for FakeTray {
 
     fn poll_actions(&mut self) -> Vec<MenuAction> {
         std::mem::take(&mut self.0.0.borrow_mut().clicks)
+    }
+
+    fn is_available(&self) -> bool {
+        self.0.0.borrow().tray_available
     }
 }
 

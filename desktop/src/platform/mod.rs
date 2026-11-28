@@ -87,6 +87,11 @@ pub trait Tray {
     fn set_icon(&mut self, icon: TrayIconState);
     /// The menu items clicked since the last call.
     fn poll_actions(&mut self) -> Vec<MenuAction>;
+    /// The desktop can show the icon now. On Linux it can stop or start being able to at any
+    /// time (a StatusNotifier host comes and goes); elsewhere it always can.
+    fn is_available(&self) -> bool {
+        true
+    }
 }
 
 pub struct Platform {

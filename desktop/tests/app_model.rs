@@ -623,3 +623,32 @@ fn launch_at_login_is_asked_once_and_only_in_background_mode() {
     m.set_background_processing(true);
     assert!(m.take_launch_at_login_question());
 }
+
+#[test]
+fn no_tray_host_hides_the_tray_but_keeps_the_saved_setting() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    c.set_tray_available(false);
+    settle(&mut m, &mut t);
+    assert!(!c.tray_visible());
+    assert!(!m.tray_shown());
+    assert!(!m.tray_available());
+    assert!(m.settings.show_in_menu_bar, "the saved choice is not overwritten");
+    c.set_tray_available(true);
+    t += Duration::from_millis(250);
+    m.tick(t);
+    assert!(c.tray_visible());
+    assert!(m.tray_shown());
+}
+
+#[test]
+fn a_tray_host_that_goes_away_hides_the_tray_on_the_next_tick() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    assert!(c.tray_visible());
+    c.set_tray_available(false);
+    t += Duration::from_millis(250);
+    m.tick(t);
+    assert!(!c.tray_visible());
+}

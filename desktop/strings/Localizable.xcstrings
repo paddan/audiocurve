@@ -7545,6 +7545,52 @@
         }
       }
     },
+    "This desktop shows no system tray icons.": {
+      "localizations": {
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det här skrivbordet visar inga ikoner i systemfältet."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette skrivebord viser ingen ikoner i systembakken."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette skrivebordet viser ingen ikoner i systemkurven."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tämä työpöytä ei näytä kuvakkeita ilmoitusalueella."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Arbeitsumgebung zeigt keine Symbole im Systembereich an."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce bureau n’affiche pas d’icônes dans la zone de notification."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este escritorio no muestra iconos en la bandeja del sistema."
+          }
+        }
+      }
+    },
     "Tone": {
       "comment": "Parameter name: tonal balance of the fitting, from clear (0) to warm (100)",
       "localizations": {
