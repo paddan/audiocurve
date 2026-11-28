@@ -422,9 +422,15 @@ impl Handle {
         }))
     }
 
-    /// Must be called from one thread at a time.
-    pub fn set_params(&self, p: &Params) {
-        self.params.write(*p);
+    /// Publishes `p` if it is valid (`Params::is_valid`) and returns whether it did; an invalid
+    /// block is ignored whole, so the last valid one (or the defaults) stays in force. Must be
+    /// called from one thread at a time.
+    pub fn set_params(&self, p: &Params) -> bool {
+        let ok = p.is_valid();
+        if ok {
+            self.params.write(*p);
+        }
+        ok
     }
 
     /// Processes `min(l.len(), r.len())` frames in place.

@@ -54,3 +54,16 @@ fn emitted_events_are_polled_once() {
     assert_eq!(p.audio.poll_events(), [PlatformEvent::OutputsChanged]);
     assert!(p.audio.poll_events().is_empty());
 }
+
+#[test]
+fn a_new_sample_rate_carries_the_last_valid_params() {
+    let e = Engine::new(48_000.0, 512);
+    let mut valid = Params::unity();
+    valid.mpo_dbfs = -12.0;
+    e.set_params(&valid);
+    let mut bad = valid;
+    bad.limiter_enabled = f64::NAN;
+    e.set_params(&bad);
+    assert_eq!(e.last_params(), valid);
+    assert_eq!(e.with_sample_rate(44_100.0).last_params(), valid);
+}

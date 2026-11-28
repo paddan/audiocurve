@@ -41,7 +41,7 @@ pub unsafe extern "C" fn ac_kernel_free(k: *mut Kernel) {
     }
 }
 
-/// Copies `*p`.
+/// Copies `*p` if it is valid (`Params::is_valid`); an invalid block is ignored whole.
 ///
 /// # Safety
 /// `k` must be null or valid, `p` null or point to a readable `Params`. Must be called from

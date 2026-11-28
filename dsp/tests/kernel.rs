@@ -620,3 +620,74 @@ fn ceiling_holds_through_the_fade_to_active() {
     assert!(max_abs(&l[lat..]) <= c && max_abs(&r[lat..]) <= c,
             "peak after switch {:.2} dBFS", 20.0 * max_abs(&l[lat..]).max(max_abs(&r[lat..])).log10());
 }
+
+/// Parameter blocks that must be rejected whole: each breaks a safety-relevant value.
+fn invalid_blocks(valid: &Params) -> Vec<(&'static str, Params)> {
+    let mut out = Vec::new();
+    let mut add = |name, f: &dyn Fn(&mut Params)| {
+        let mut p = *valid;
+        f(&mut p);
+        out.push((name, p));
+    };
+    add("limiter NaN", &|p| p.limiter_enabled = f64::NAN);
+    add("active NaN", &|p| p.active = f64::NAN);
+    add("auto NaN", &|p| p.auto_mode = f64::NAN);
+    add("mpo NaN", &|p| p.mpo_dbfs = f64::NAN);
+    add("mpo +inf", &|p| p.mpo_dbfs = f64::INFINITY);
+    add("mpo -inf", &|p| p.mpo_dbfs = f64::NEG_INFINITY);
+    add("output +inf", &|p| p.output_gain_db = f64::INFINITY);
+    add("output NaN", &|p| p.output_gain_db = f64::NAN);
+    add("input +inf", &|p| p.input_gain_db = f64::INFINITY);
+    add("speech weight +inf", &|p| p.speech_weight = f64::INFINITY);
+    add("ratio 0", &|p| p.left[3].compression_ratio = 0.0);
+    add("ratio -2", &|p| p.music_right[0].compression_ratio = -2.0);
+    add("ratio NaN", &|p| p.right[5].compression_ratio = f64::NAN);
+    add("soft gain inf", &|p| p.music_left[7].gain_soft_db = f64::INFINITY);
+    add("loud gain NaN", &|p| p.right[11].gain_loud_db = f64::NAN);
+    out
+}
+
+fn protected_params() -> Params {
+    let mut p = Params::unity();
+    p.mpo_dbfs = -20.0;
+    p.left = [fit(20.0, 10.0, 2.0); 12];
+    p.right = p.left;
+    p.music_left = p.left;
+    p.music_right = p.left;
+    p
+}
+
+#[test]
+fn an_invalid_block_keeps_the_last_valid_settings() {
+    let valid = protected_params();
+    let x = sine(1000.0, -1.0, 1.0, FS);
+    let (ref_l, ref_r) = run(&valid, &x, &x, 512);
+    for (name, bad) in invalid_blocks(&valid) {
+        assert!(!bad.is_valid(), "{name} counts as valid");
+        let h = Handle::new(FS, 512).unwrap();
+        h.set_params(&valid);
+        let (mut l, mut r) = run_on(&h, &x[..24064], &x[..24064], 512);
+        h.set_params(&bad);
+        let (l2, r2) = run_on(&h, &x[24064..], &x[24064..], 512);
+        l.extend(l2);
+        r.extend(r2);
+        assert!(l == ref_l && r == ref_r, "{name}: output differs from the last valid settings");
+    }
+}
+
+#[test]
+fn a_documented_nan_speech_weight_is_still_valid() {
+    let mut p = protected_params();
+    p.speech_weight = f64::NAN;
+    assert!(p.is_valid());
+}
+
+#[test]
+fn an_invalid_first_block_keeps_the_defaults() {
+    let x = sine(1000.0, -1.0, 0.5, FS);
+    let (ref_l, _) = run(&Params::unity(), &x, &x, 512);
+    let mut bad = Params::unity();
+    bad.limiter_enabled = f64::NAN;
+    let (l, _) = run(&bad, &x, &x, 512);
+    assert!(l == ref_l, "an invalid first block replaced the defaults");
+}

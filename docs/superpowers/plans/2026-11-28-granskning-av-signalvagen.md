@@ -16,6 +16,15 @@ Risken i drift är i dag låg. `fitting::params` ersätter NaN och begränsar ta
 
 **Acceptanskriterium.** Ställ taket på −20 dBFS, mata båda kanalerna över taket och skicka ett ogiltigt block i taget. Prova NaN i limiterflaggan, NaN, +∞ och −∞ i taket, oändlig in- och utnivå och kompressionsförhållandet noll. Varje körning ska ge samma utsignal som en referenskörning med den senast giltiga inställningen, även efter att ljudmotorn återskapats.
 
+**Status: implementerat.**
+
+- `Params::is_valid` godkänner ett block när varje värde är ändligt och varje kompressionsförhållande är större än noll. Undantaget är NaN i `speech_weight`, som enligt dokumentationen väljer talprofilen.
+- `Handle::set_params` publicerar bara giltiga block och returnerar om blocket togs emot. Ett ogiltigt block ignoreras helt. Före första giltiga block gäller standardvärdena.
+- Desktopappens `Engine` sparar bara block som kärnan tagit emot. En ny motor vid byte av samplingsfrekvens får därför den senast giltiga inställningen.
+- C-gränssnittet är oförändrat. Huvudfilen dokumenterar nu regeln.
+- Värden utanför de dokumenterade intervallen men ändliga godtas. Limitern begränsar ändå taket till högst −1 dBFS, och anroparna klämmer intervallen i `fitting::params` och AU:ns parametrar.
+- Tester: `an_invalid_block_keeps_the_last_valid_settings` med 15 ogiltiga block, `an_invalid_first_block_keeps_the_defaults` och `a_documented_nan_speech_weight_is_still_valid` ([kernel.rs](../../../dsp/tests/kernel.rs)) samt `a_new_sample_rate_carries_the_last_valid_params` ([fake_platform.rs](../../../desktop/tests/fake_platform.rs)). Utsignalen jämförs sampel för sampel med en referenskörning.
+
 ## 2. Fastställ när utgångstaket ska gälla
 
 **Prioritet hög.** Vid växling mellan aktiv och inaktiv behandling blandar kärnan in den fördröjda, obehandlade signalen efter limitern under 50 ms. En insignal över taket kan därför ge en utsignal över taket redan under övergången. Provkörning med taket −20 dBFS gav −8,3 dBFS under de första 30 ms efter avstängning. I desktopappen sker detta vid varje växling av Bypass och vid byte till en utgång som inte är vald för behandling. I helt inaktivt läge är genomsläpp av originalsignalen avsiktligt. [Övertoning och signalordning](../../../dsp/src/kernel.rs)

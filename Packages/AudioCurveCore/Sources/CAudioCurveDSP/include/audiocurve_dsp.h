@@ -33,7 +33,9 @@ typedef struct ac_kernel ac_kernel;
 
 ac_kernel* ac_kernel_new(double sample_rate, uint32_t max_frames); // NULL on invalid arguments
 void ac_kernel_free(ac_kernel*);
-void ac_kernel_set_params(ac_kernel*, const ac_params*); // single writer, any thread, lock-free
+// Single writer, any thread, lock-free. A block with a non-finite value (other than a NaN
+// speech_weight) or a compression ratio <= 0 is ignored whole: the last valid one stays in force.
+void ac_kernel_set_params(ac_kernel*, const ac_params*);
 void ac_kernel_process(ac_kernel*, float* left, float* right, uint32_t frames); // realtime, in-place
 uint32_t ac_kernel_latency_frames(const ac_kernel*);
 void ac_kernel_reset(ac_kernel*);
