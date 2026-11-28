@@ -33,7 +33,12 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T, &
             )
         })
         .collect();
-    let width = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 2.0 * padding.x;
+    let text_width = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
+    // Equal segments with the button padding, shrunk (down to the text itself) when the track
+    // would not fit the column: a long translation must not push the layout past its edge.
+    let n = items.len().max(1) as f32;
+    let fit = (ui.available_width() - 2.0 * TRACK_MARGIN - (n - 1.0) * TRACK_MARGIN) / n;
+    let width = (text_width + 2.0 * padding.x).min(fit).max(text_width);
     Frame::new()
         .fill(ui.visuals().faint_bg_color)
         .corner_radius(TRACK_RADIUS)

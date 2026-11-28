@@ -33,23 +33,31 @@ pub fn warning(v: &egui::Visuals) -> Color32 {
     }
 }
 
-/// The SF font on macOS; elsewhere the file is missing and egui's default font stays.
+/// The SF font on macOS; elsewhere the file is missing and the bundled Inter is used.
 const SF_PATH: &str = "/System/Library/Fonts/SFNS.ttf";
+
+/// Inter (SIL Open Font License 1.1, `fonts/OFL.txt`), for systems without the SF font.
+const INTER: &[u8] = include_bytes!("../../fonts/Inter-Regular.otf");
+
+/// egui's fonts with SF first when its bytes are given, otherwise Inter first.
+fn font_definitions(sf: Option<Vec<u8>>) -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let (name, data) = match sf {
+        Some(bytes) => ("sf", FontData::from_owned(bytes)),
+        None => ("inter", FontData::from_static(INTER)),
+    };
+    fonts.font_data.insert(name.into(), data.into());
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, name.into());
+    fonts
+}
 
 /// Applies fonts and both the light and the dark style. Call once at startup.
 pub fn apply(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
-    if let Ok(bytes) = std::fs::read(SF_PATH) {
-        fonts
-            .font_data
-            .insert("sf".into(), FontData::from_owned(bytes).into());
-        fonts
-            .families
-            .entry(FontFamily::Proportional)
-            .or_default()
-            .insert(0, "sf".into());
-    }
-    ctx.set_fonts(fonts);
+    ctx.set_fonts(font_definitions(std::fs::read(SF_PATH).ok()));
     ctx.all_styles_mut(|st| {
         st.text_styles
             .insert(TextStyle::Body, FontId::proportional(14.0));
@@ -87,5 +95,29 @@ pub fn ear_color(ear: audiocurve_core::profile::Ear) -> Color32 {
     match ear {
         audiocurve_core::profile::Ear::Left => LEFT,
         audiocurve_core::profile::Ear::Right => RIGHT,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proportional(f: &FontDefinitions) -> Vec<String> {
+        f.families[&FontFamily::Proportional].clone()
+    }
+
+    #[test]
+    fn sf_comes_first_when_present() {
+        let f = font_definitions(Some(vec![0u8; 4]));
+        let fam = proportional(&f);
+        assert_eq!(fam[0], "sf");
+        assert!(!fam.iter().any(|n| n == "inter"), "{fam:?}");
+    }
+
+    #[test]
+    fn inter_comes_first_without_sf() {
+        let f = font_definitions(None);
+        assert_eq!(proportional(&f)[0], "inter");
+        assert!(f.font_data.contains_key("inter"));
     }
 }
