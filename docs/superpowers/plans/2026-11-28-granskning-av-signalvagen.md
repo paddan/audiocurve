@@ -44,7 +44,7 @@ Audio Unit släpper dessutom igenom värdens signal utan tak när kärnan ännu 
 | Helt inaktivt (Bypass, utgång som inte valts) | Släpps. Limitern släpper mjukt till transparent genomsläpp med klämning vid 0 dBFS |
 | Uttryckligen avstängd limiter | Gäller inte. Klämning vid 0 dBFS |
 | AU utan kärna eller med fel från värdens inhämtning | Tystnad |
-| Värdens bypass i AU | Beslutas i avsnitt 3 |
+| Värdens bypass i AU | Som helt inaktivt, med samma skyddade övertoning (avsnitt 3) |
 
 Desktopappen visar redan när Bypass är på och vilka utgångar som behandlas. Det räcker som besked om att nivåskyddet är släppt.
 
@@ -65,6 +65,14 @@ Latenskompensation räcker inte för ett ljudlöst byte. Filterbanken är ett LR
 **Föreslagen design.** Låt ljudtråden läsa bypassbegäran atomärt och sköta övergången mellan behandlad signal och latenskompenserad originalsignal. Utgå från kärnans faktiska latens vid aktuell samplingsfrekvens. Välj mellan att låta originalsignalen passera samma allpassfilter som filterbanken och att acceptera kamfiltreringen under övertoningen. Samordna valet av nivåskydd med beslutet i avsnitt 2.
 
 **Acceptanskriterium.** Verifiera bypass med en impuls i varje kanal vid 44,1, 48 och 96 kHz. Impulsen ska komma ut efter exakt rapporterat antal sampel. Växla upprepade gånger under en kontinuerlig signal och kontrollera att varken ett tidshopp eller ett tomt ljudblock uppstår. Mät amplitudfelet under övertoningen med rosa brus och dokumentera det mot det valda alternativet. Kontrollera att ljudtråden kan läsa bypassbegäran utan lås eller allokering.
+
+**Status: implementerat.**
+
+- Kärnan har en atomär bypassflagga, `Handle::set_bypass` och `ac_kernel_set_bypass`. Medan den är på behandlas blocket som `active = 0`. Bypass använder därmed samma övertoning och latenskompensation som i avsnitt 2, och taket gäller under övertoningen.
+- AU:n skriver värdens bypass till en `Atomic<Bool>` och lämnar den till kärnan en gång per renderanrop. Kärnan fortsätter att köra i bypass, så tillståndet nollställs inte längre vid återgång och tidsläget ändras inte.
+- Har AU:n ingen kärna i bypass släpps värdens signal igenom oförändrad. Rapporterad latens är då 0.
+- Kamfiltreringen under övertoningen accepteras. Originalsignalen går inte genom filterbankens allpassfilter.
+- Tester: `bypass_impulse_arrives_after_the_reported_latency` vid 44,1, 48 och 96 kHz med exakt sampeljämförelse, och `bypass_toggles_glide_without_gaps_or_jumps` ([kernel.rs](../../../dsp/tests/kernel.rs)). AU:ns renderväg och amplitudfelet under övertoningen med rosa brus saknar automatiskt test.
 
 ## 4. Gör autoläget oberoende av stereopolaritet och värdens blockstorlek
 

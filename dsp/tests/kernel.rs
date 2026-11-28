@@ -691,3 +691,42 @@ fn an_invalid_first_block_keeps_the_defaults() {
     let (l, _) = run(&bad, &x, &x, 512);
     assert!(l == ref_l, "an invalid first block replaced the defaults");
 }
+
+#[test]
+fn bypass_impulse_arrives_after_the_reported_latency() {
+    for fs in [44100.0, 48000.0, 96000.0] {
+        let mut p = Params::unity();
+        p.left = [fit(20.0, 20.0, 1.0); 12];
+        p.right = p.left;
+        let h = Handle::new(fs, 512).unwrap();
+        h.set_params(&p);
+        h.set_bypass(true);
+        let n = (0.2 * fs) as usize;
+        let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
+        l[100] = 0.5;
+        r[300] = -0.25;
+        let (yl, yr) = run_on(&h, &l, &r, 512);
+        let lat = h.latency_frames() as usize;
+        for i in 0..n {
+            let (wl, wr) = (if i == 100 + lat { 0.5 } else { 0.0 }, if i == 300 + lat { -0.25 } else { 0.0 });
+            assert!(yl[i] == wl && yr[i] == wr, "{fs} Hz, sample {i}: {} {}", yl[i], yr[i]);
+        }
+    }
+}
+
+#[test]
+fn bypass_toggles_glide_without_gaps_or_jumps() {
+    let h = Handle::new(FS, 512).unwrap();
+    h.set_params(&Params::unity());
+    let x = sine(200.0, -20.0, 1.0, FS);
+    let (mut l, mut r) = (x.clone(), x.clone());
+    for (k, (a, b)) in l.chunks_mut(512).zip(r.chunks_mut(512)).enumerate() {
+        h.set_bypass(k / 4 % 2 == 1);
+        unsafe { h.process(a, b) };
+    }
+    let lat = h.latency_frames() as usize;
+    let max_step = l[lat..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    let sine_step = 2.0 * std::f32::consts::PI * 200.0 / FS as f32 * 10f32.powf(-20.0 / 20.0);
+    assert!(max_step < 1.2 * sine_step, "step {max_step} vs {sine_step}");
+    assert!(l[lat..].chunks(512).all(|c| c.iter().any(|v| *v != 0.0)), "an empty block");
+}

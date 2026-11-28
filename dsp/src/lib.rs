@@ -53,6 +53,18 @@ pub unsafe extern "C" fn ac_kernel_set_params(k: *mut Kernel, p: *const Params) 
     }
 }
 
+/// Host bypass on (non-zero) or off: the kernel crossfades to the input delayed by its
+/// latency, as for `active = 0`. Lock-free; any thread.
+///
+/// # Safety
+/// `k` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ac_kernel_set_bypass(k: *const Kernel, on: i32) {
+    if let Some(k) = unsafe { k.as_ref() } {
+        k.set_bypass(on != 0);
+    }
+}
+
 /// # Safety
 /// `k` must be null or valid; `left`/`right` null or valid for `frames` floats each. Must be
 /// called from a single (audio) thread at a time.

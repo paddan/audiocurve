@@ -36,6 +36,8 @@ void ac_kernel_free(ac_kernel*);
 // Single writer, any thread, lock-free. A block with a non-finite value (other than a NaN
 // speech_weight) or a compression ratio <= 0 is ignored whole: the last valid one stays in force.
 void ac_kernel_set_params(ac_kernel*, const ac_params*);
+// Host bypass: non-zero crossfades to the input delayed by the latency, as active = 0. Lock-free, any thread.
+void ac_kernel_set_bypass(const ac_kernel*, int32_t on);
 void ac_kernel_process(ac_kernel*, float* left, float* right, uint32_t frames); // realtime, in-place
 uint32_t ac_kernel_latency_frames(const ac_kernel*);
 void ac_kernel_reset(ac_kernel*);

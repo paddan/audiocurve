@@ -11,6 +11,7 @@ use crate::spectrum::{Capture, Reader, Spectrum};
 use crate::triple::TripleBuffer;
 use std::cell::UnsafeCell;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Output-gain smoothing time constant: 20/3 ms.
 const GAIN_TAU_S: f64 = 0.020 / 3.0;
@@ -397,10 +398,11 @@ pub struct Handle {
     reader: Mutex<Reader>,
     dsp: UnsafeCell<Dsp>,
     latency: u32,
+    bypass: AtomicBool,
 }
 
 // SAFETY: `params` is single-writer/single-reader (see `set_params`/`process`), `meters`
-// is atomic, and `dsp` is only touched from the (single) audio thread via the unsafe
+// and `bypass` are atomic, and `dsp` is only touched from the (single) audio thread via the unsafe
 // `process`/`reset` whose contract requires that.
 unsafe impl Sync for Handle {}
 unsafe impl Send for Handle {}
@@ -419,6 +421,7 @@ impl Handle {
             reader: Mutex::new(Reader::new(fs)),
             dsp: UnsafeCell::new(dsp),
             latency,
+            bypass: AtomicBool::new(false),
         }))
     }
 
@@ -440,10 +443,19 @@ impl Handle {
     pub unsafe fn process(&self, l: &mut [f32], r: &mut [f32]) {
         debug_assert_eq!(l.len(), r.len());
         let n = l.len().min(r.len());
-        let p = self.params.read();
+        let mut p = self.params.read();
+        if self.bypass.load(Ordering::Relaxed) {
+            p.active = 0.0;
+        }
         // SAFETY: exclusive access guaranteed by the caller contract.
         let dsp = unsafe { &mut *self.dsp.get() };
         dsp.process(&p, &self.meters, &self.capture, &mut l[..n], &mut r[..n]);
+    }
+
+    /// Host bypass: overrides `Params::active` with "inactive" while on, so the switch uses
+    /// the same latency-compensated, ceiling-protected crossfade. Lock-free, any thread.
+    pub fn set_bypass(&self, on: bool) {
+        self.bypass.store(on, Ordering::Relaxed);
     }
 
     pub fn latency_frames(&self) -> u32 {
