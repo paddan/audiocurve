@@ -4,6 +4,7 @@ pub mod bands;
 pub mod biquad;
 pub mod classifier;
 pub mod compressor;
+pub mod denormal;
 pub mod filterbank;
 pub mod kernel;
 pub mod limiter;

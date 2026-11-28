@@ -3,6 +3,7 @@
 use crate::bands::BAND_COUNT;
 use crate::classifier::Classifier;
 use crate::compressor::{BandCompressor, Timing, blend_timing};
+use crate::denormal::{FtzGuard, flush_f64};
 use crate::filterbank::{BandBuffers, Filterbank};
 use crate::limiter::{soft_knee_db, Limiter};
 use crate::meters::{AtomicMeters, MeterState, ReductionMeter};
@@ -148,7 +149,7 @@ impl Ear {
             for i in 0..BAND_COUNT {
                 let target = if p[i] > cap { 10.0 * (p[i] / cap).log10() } else { 0.0 };
                 let a = &mut self.atten[i];
-                *a += (target - *a) * if target > *a { ca } else { cr };
+                *a = flush_f64(*a + (target - *a) * if target > *a { ca } else { cr });
                 // Apply to the delayed sample: the attenuation already saw what is coming.
                 let (xb, gb) = (self.delay_band[i][d], self.delay_gain[i][d]);
                 self.delay_band[i][d] = self.bufs.bands[i][t];
@@ -452,6 +453,7 @@ impl Handle {
     pub unsafe fn process(&self, l: &mut [f32], r: &mut [f32]) {
         debug_assert_eq!(l.len(), r.len());
         let n = l.len().min(r.len());
+        let _ftz = FtzGuard::new();
         let mut p = self.params.read();
         if self.bypass.load(Ordering::Relaxed) {
             p.active = 0.0;
@@ -514,6 +516,27 @@ mod tests {
             assert!(y >= prev && y <= -10.0);
             prev = y;
         }
+    }
+
+    #[test]
+    fn budget_attenuation_never_goes_subnormal_in_silence() {
+        let fs = 8000.0;
+        let mut e = Ear::new(fs, 64);
+        let fit = [crate::params::BandFitting { gain_soft_db: 20.0, gain_loud_db: 20.0, compression_ratio: 1.0 }; BAND_COUNT];
+        let t = crate::compressor::blend_timing(1.0);
+        let mut tone: Vec<f32> = (0..64).map(|i| (0.9 * (i as f64 * 0.7).sin()) as f32).collect();
+        for _ in 0..125 {
+            let mut x = tone.clone();
+            e.run(&mut x, &fit, &fit, 1.0, &t, -20.0);
+        }
+        assert!(e.atten.iter().any(|&a| a > 1.0), "budget never engaged: {:?}", e.atten);
+        tone.fill(0.0);
+        for k in 0..(300 * 8000 / 64) {
+            let mut x = tone.clone();
+            e.run(&mut x, &fit, &fit, 1.0, &t, -20.0);
+            assert!(e.atten.iter().all(|a| !a.is_subnormal()), "block {k}: {:?}", e.atten);
+        }
+        assert_eq!(e.atten, [0.0; BAND_COUNT]);
     }
 
     #[test]

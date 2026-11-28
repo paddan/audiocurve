@@ -100,6 +100,15 @@ Latenskompensation räcker inte för ett ljudlöst byte. Filterbanken är ett LR
 
 **Acceptanskriterium.** Mät tid per block på x86 under 10 s digital tystnad efter en ton på −6 dBFS. Ingen blocktid efter tonen får överstiga den största blocktiden under tonen med mer än en dokumenterad marginal. Utsignalen under tystnaden ska vara exakt noll.
 
+**Status: implementerat.**
+
+- Ny modul [denormal.rs](../../../dsp/src/denormal.rs). Varje rekursivt tillstånd nollas när beloppet understiger 10⁻³⁰, cirka −600 dB. Det gäller biquadfiltrens tillstånd, kompressorns effektmedelvärde, bandbudgetens dämpning och mätarnas effektmedelvärde.
+- Biquadfiltrets två tillståndsvariabler nollas tillsammans. Om de nollas var för sig sätter den ena igång den andra igen, och filterbanken fastnar då i en gränscykel strax över tröskeln.
+- På x86-64 sätter `FtzGuard` FTZ och DAZ under varje anrop till `Handle::process` och återställer värdens läge efteråt.
+- Före ändringen gav en ton följd av tystnad 46 500 subnormala sampel i utsignalen. Kompressorns effektvärde, bandbudgetens dämpning och mätarnas effektvärde passerade också det subnormala intervallet. Nu är utsignalen exakt noll och inget tillstånd blir subnormalt.
+- Tester: ett enhetstest per tillstånd i `biquad.rs`, `compressor.rs`, `meters.rs` och `kernel.rs`, `silence_after_a_tone_never_outputs_subnormal_samples` ([kernel.rs](../../../dsp/tests/kernel.rs)) och `guard_sets_and_restores_ftz_daz`, som bara körs på x86-64.
+- Koden kompilerar för `x86_64-apple-darwin`, men varken `guard_sets_and_restores_ftz_daz` eller tidsmätningen per block är körd, eftersom byggdatorn saknar x86-körning (Rosetta 2 är inte installerat). Båda återstår på riktig x86-hårdvara eller i CI.
+
 ## 6. Dokumentera nivåbegränsning per öra
 
 **Prioritet låg.** Bandbudget och slutlimiter arbetar oberoende per kanal. Det är avsiktligt för hörselkompensation, där taket gäller per öra och ett öra inte ska dämpas av det andra. I professionell ljudproduktion flyttar oberoende begränsning stereobilden när bara den ena kanalen når taket. [Bandbudgeten](../../../dsp/src/kernel.rs) · [Limitern](../../../dsp/src/limiter.rs)
@@ -107,6 +116,8 @@ Latenskompensation räcker inte för ett ljudlöst byte. Filterbanken är ett LR
 **Föreslagen design.** Beskriv beteendet i AU:ns dokumentation och i README. Om professionell användning blir ett krav, besluta om en valfri kopplad limiter. Bandbudgeten ska fortsatt arbeta per öra.
 
 **Acceptanskriterium.** Dokumentationen anger att taket gäller per kanal och att stereobilden kan påverkas när en kanal begränsas.
+
+**Status: implementerat.** README beskriver under *Hearing safety* att taket gäller per öra och att stereobilden kan förskjutas när en sida begränsas. Där står också i vilka driftlägen taket gäller enligt beslutet i avsnitt 2. Kommentaren till `mpo_dbfs` i C-gränssnittet säger detsamma. En kopplad limiter för professionell användning är inte införd. Den kräver ett beslut om produktkraven i avsnitt 8.
 
 ## 7. Utöka testerna till fler samplingsfrekvenser
 

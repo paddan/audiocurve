@@ -765,3 +765,20 @@ fn auto_mode_output_does_not_depend_on_the_block_size() {
         assert!(first.is_none(), "blocks {blocks:?}: first difference at sample {}", first.unwrap());
     }
 }
+
+#[test]
+fn silence_after_a_tone_never_outputs_subnormal_samples() {
+    let mut p = Params::unity();
+    p.left = [fit(30.0, 10.0, 3.0); 12];
+    p.right = p.left;
+    p.music_left = p.left;
+    p.music_right = p.left;
+    let mut x = sine(200.0, -6.0, 1.0, FS);
+    x.extend(vec![0.0; (3.0 * FS) as usize]);
+    let (l, r) = run(&p, &x, &x, 512);
+    let sub = l.iter().chain(&r).filter(|v| v.is_subnormal()).count();
+    assert_eq!(sub, 0, "{sub} subnormal output samples");
+    let tail = &l[l.len() - 4800..];
+    assert!(tail.iter().all(|&v| v == 0.0), "silence is not exactly zero: max {:e}, nonzero {}",
+            tail.iter().fold(0f32, |m, v| m.max(v.abs())), tail.iter().filter(|v| **v != 0.0).count());
+}
