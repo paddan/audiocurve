@@ -11,3 +11,4 @@ listening/
 .superpowers/
 dsp/measurements/wav/
 desktop/target/
+.claude/settings.local.json
