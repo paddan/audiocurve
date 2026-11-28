@@ -2,7 +2,7 @@
 //! everywhere. AudioCurve's sink becomes the default output while it processes; these decide
 //! what to play to, when to follow the user's choice, and what to restore.
 
-/// A real output sink (never AudioCurve's own).
+/// An output sink as PipeWire lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sink {
     pub uid: String,
@@ -12,12 +12,14 @@ pub struct Sink {
 
 /// The output to play to when the chosen one is gone: the default from before AudioCurve took
 /// over if it is still there, else the highest priority (ties: the smallest uid), else none.
-pub fn fallback_output(remembered: Option<&str>, sinks: &[Sink]) -> Option<String> {
-    if let Some(r) = remembered.filter(|r| sinks.iter().any(|s| s.uid == *r)) {
+/// AudioCurve's own sink (`ours`) is never chosen, even if the caller passes it: playing into
+/// it would loop the route into itself and leave the user without sound.
+pub fn fallback_output(ours: &str, remembered: Option<&str>, sinks: &[Sink]) -> Option<String> {
+    let real = || sinks.iter().filter(|s| s.uid != ours);
+    if let Some(r) = remembered.filter(|r| *r != ours && real().any(|s| s.uid == *r)) {
         return Some(r.to_string());
     }
-    sinks
-        .iter()
+    real()
         .max_by(|a, b| a.priority.cmp(&b.priority).then_with(|| b.uid.cmp(&a.uid)))
         .map(|s| s.uid.clone())
 }

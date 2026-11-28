@@ -219,7 +219,7 @@ git commit -m "feat: Inter as the UI font where the SF font is missing"
 **Interfaces:**
 - Produces, for stage 2's PipeWire backend:
   - `pub struct Sink { pub uid: String, pub priority: i64 }`
-  - `pub fn fallback_output(remembered: Option<&str>, sinks: &[Sink]) -> Option<String>`: the remembered uid if it is in `sinks`; otherwise the highest `priority`, with ties going to the lexically smallest uid; `None` when `sinks` is empty. `sinks` never contains AudioCurve's own sink (the caller filters it).
+  - `pub fn fallback_output(ours: &str, remembered: Option<&str>, sinks: &[Sink]) -> Option<String>` (`ours` added after the final review: our own sink is filtered by the function, not only by the caller): the remembered uid if it is in `sinks`; otherwise the highest `priority`, with ties going to the lexically smallest uid; `None` when `sinks` is empty. `sinks` never contains AudioCurve's own sink (the caller filters it).
   - `pub enum DefaultChange { Ignore, Reassert, SwitchTo(String) }` (`Clone, Debug, PartialEq, Eq`)
   - `pub fn on_default_changed(ours: &str, new_default: &str, current: Option<&str>) -> DefaultChange`. `Ignore` when `new_default == ours`. `Reassert` when it equals `current`, meaning the user picked the output that is already being played to, so the app makes its sink the default again. Otherwise `SwitchTo(new_default)`.
   - `pub fn startup_restore(configured: Option<&str>, ours: &str, journal: Option<&str>) -> Option<String>`: `journal` when `configured == Some(ours)` and the journal holds a value different from `ours`; otherwise `None`.
