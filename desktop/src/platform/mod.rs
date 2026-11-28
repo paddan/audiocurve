@@ -3,6 +3,7 @@
 pub mod fake;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod sink_policy;
 
 use std::collections::BTreeMap;
 
