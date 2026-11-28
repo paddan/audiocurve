@@ -574,3 +574,49 @@ fn mode_switch_is_click_free() {
     let around = steps(&l[half - 2048..half + 20_000]);
     assert!(around <= 2.0 * steady, "step {around} > 2 x steady {steady}");
 }
+
+/// Renders `x` on both channels with `p`, switches `active` to `to_active` after `switch_at`
+/// frames and returns the output from the switch on (left, right).
+fn render_switch(mut p: Params, x: &[f32], switch_at: usize, to_active: bool) -> (Handle, Vec<f32>, Vec<f32>) {
+    let h = *Handle::new(FS, 512).unwrap();
+    p.active = if to_active { 0.0 } else { 1.0 };
+    h.set_params(&p);
+    run_on(&h, &x[..switch_at], &x[..switch_at], 512);
+    p.active = if to_active { 1.0 } else { 0.0 };
+    h.set_params(&p);
+    let (l, r) = run_on(&h, &x[switch_at..], &x[switch_at..], 512);
+    (h, l, r)
+}
+
+#[test]
+fn ceiling_holds_through_the_fade_to_inactive() {
+    let mut p = Params::unity();
+    p.mpo_dbfs = -20.0;
+    let x = sine(1000.0, -1.0, 2.5, FS);
+    let (h, l, r) = render_switch(p, &x, 24000, false);
+    let c = 10f32.powf(-20.0 / 20.0);
+    // Every sample mixed during the 50 ms fade leaves the limiter within the ceiling.
+    let end = (0.050 * FS) as usize + h.latency_frames() as usize;
+    assert!(max_abs(&l[..end]) <= c && max_abs(&r[..end]) <= c,
+            "fade peak {:.2} dBFS", 20.0 * max_abs(&l[..end]).max(max_abs(&r[..end])).log10());
+    // Once the fade is over the protection is released: the output is the delayed input again.
+    let lat = h.latency_frames() as usize;
+    let tail = l.len() - (0.2 * FS) as usize;
+    for i in tail..l.len() {
+        let want = x[24000 + i - lat];
+        assert!((l[i] - want).abs() < 1e-4 && (r[i] - want).abs() < 1e-4, "sample {i}: {} vs {want}", l[i]);
+    }
+}
+
+#[test]
+fn ceiling_holds_through_the_fade_to_active() {
+    let mut p = Params::unity();
+    p.mpo_dbfs = -20.0;
+    let x = sine(1000.0, -1.0, 1.0, FS);
+    let (h, l, r) = render_switch(p, &x, 24000, true);
+    let c = 10f32.powf(-20.0 / 20.0);
+    // Samples still in the delay line at the switch were unprotected input; everything after is not.
+    let lat = h.latency_frames() as usize;
+    assert!(max_abs(&l[lat..]) <= c && max_abs(&r[lat..]) <= c,
+            "peak after switch {:.2} dBFS", 20.0 * max_abs(&l[lat..]).max(max_abs(&r[lat..])).log10());
+}

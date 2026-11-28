@@ -207,8 +207,9 @@ impl SmoothGain {
     }
 }
 
-/// Crossfade between the processed signal and the input delayed by the kernel latency,
-/// so turning processing on or off never clicks and never changes the timing.
+/// Crossfade between the processed band output and the input delayed by the band lookahead,
+/// so turning processing on or off never clicks and never changes the timing. It runs before
+/// the limiter, so the ceiling covers the finished mix during the whole fade.
 struct Activity {
     ring: [Vec<f32>; 2],
     pos: usize,
@@ -238,6 +239,12 @@ impl Activity {
         }
         self.pos = 0;
         self.init = false;
+    }
+
+    /// True once the fade to inactive is complete (or the kernel started inactive): the
+    /// output is the dry input only.
+    fn fully_dry(&self) -> bool {
+        self.init && self.g == 0.0
     }
 
     /// Keep a copy of the (sanitized) input before processing.
@@ -289,7 +296,6 @@ struct Dsp {
 impl Dsp {
     fn new(fs: f64, max_frames: usize) -> Self {
         let limiter = Limiter::new(fs, max_frames);
-        let latency = limiter.latency_frames() + Ear::lookahead(fs);
         Self {
             max_frames,
             ears: [Ear::new(fs, max_frames), Ear::new(fs, max_frames)],
@@ -300,7 +306,7 @@ impl Dsp {
             classifier: Classifier::new(fs),
             input_gain: SmoothGain::new(fs),
             output_gain: SmoothGain::new(fs),
-            activity: Activity::new(fs, max_frames, latency),
+            activity: Activity::new(fs, max_frames, Ear::lookahead(fs)),
         }
     }
 
@@ -359,12 +365,19 @@ impl Dsp {
                 cl.fill(0.0);
                 cr.fill(0.0);
             }
-            if limiter_on {
+            let active = p.active >= 0.5;
+            // Decided before the mix: a fade that ends inside this chunk keeps the ceiling
+            // until the next one, never the other way round.
+            let protect = active || !self.activity.fully_dry();
+            self.activity.mix(active, cl, cr);
+            if !limiter_on {
+                self.limiter.process_bypass(cl, cr);
+            } else if protect {
                 self.limiter.process(cl, cr, p.mpo_dbfs);
             } else {
-                self.limiter.process_bypass(cl, cr);
+                // Fully inactive: transparent, the gain releases smoothly to unity.
+                self.limiter.process_released(cl, cr);
             }
-            self.activity.mix(p.active >= 0.5, cl, cr);
             let (rms, peak) = self.out_meter.update(cl, cr);
             meters.store_out(rms, peak);
             let lim = self.limiter.last_reduction_db();

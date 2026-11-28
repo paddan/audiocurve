@@ -601,6 +601,11 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
                let l = abl[0].mData, let r = abl[1].mData {
                 ac_kernel_process(kernel, l.assumingMemoryBound(to: Float.self),
                                   r.assumingMemoryBound(to: Float.self), frameCount)
+            } else {
+                // No kernel, no input or an unexpected layout: silence, never unprotected sound.
+                for i in 0..<abl.count {
+                    if let d = abl[i].mData { memset(d, 0, Int(abl[i].mDataByteSize)) }
+                }
             }
             return err
         }

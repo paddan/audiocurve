@@ -1,0 +1,105 @@
+# Designplan för nivåskydd, latens och stereobehandling i AudioCurve
+
+**Status** · Beslutsunderlag från kodgranskningen den 28 november 2026, kompletterat samma dag efter en andra granskning med provkörningar av kärnan. Åtgärderna nedan är förslag. Acceptanskriterierna avser framtida verifiering.
+
+**Föreslagen ordning.** Avsnitt 2 först, eftersom det inträffar vid varje växling av Bypass eller utgång i desktopappen. Därefter avsnitt 1, 3, 4, 5 och 6. Avsnitt 7 och 8 kräver beslut om avsedd användning och kan påbörjas parallellt.
+
+## 1. Behåll nivåskyddet vid ogiltiga parametrar
+
+**Prioritet hög.** DSP-kärnan publicerar inkommande parameterblock direkt. När `limiter_enabled` är NaN blir jämförelsen med 0,5 falsk. Både bandens nivåbegränsning och slutlimitern kopplas då ur. En signal kan därmed passera över det senast inställda taket. Provkörning med taket −20 dBFS och en sinus på −0,9 dBFS gav −5,2 dBFS ut. [Parametermottagning och limiterbeslut](../../../dsp/src/kernel.rs)
+
+Ett ogiltigt tak ger också fel nivå. `f64::min` returnerar det andra argumentet när ett av dem är NaN, så NaN eller +∞ i `mpo_dbfs` gör att limitern använder sitt absoluta tak på −1 dBFS i stället för det senast giltiga. Provkörningen gav −2,3 dBFS ut där −20 dBFS gällde före det ogiltiga blocket. [Limiterns tak](../../../dsp/src/limiter.rs)
+
+Risken i drift är i dag låg. `fitting::params` ersätter NaN och begränsar tak, nivåer och förstärkningar, AU:ns parametrar har fasta intervall och limiterflaggan skapas från en bool. Felet når kärnan bara via en bugg i en anropare eller en ny anropare av C-gränssnittet. Prioriteten gäller därför kärnans säkerhetskontrakt, inte ett observerat fel. [Parameterbygget](../../../core/src/fitting.rs)
+
+**Föreslagen design.** Validera varje parameterblock före publicering. Behåll hela den senast godkända inställningen om ett säkerhetskritiskt värde är ogiltigt. Vid första start används kärnans dokumenterade standardvärden. Tillämpa samma kontrakt på inställningar som sparas för återanvändning vid byte av samplingsfrekvens. Bevara dokumenterade specialfall, exempelvis att NaN i den manuella talvikten väljer talprofilen. [C-gränssnittet](../../../Packages/AudioCurveCore/Sources/CAudioCurveDSP/include/audiocurve_dsp.h)
+
+**Acceptanskriterium.** Ställ taket på −20 dBFS, mata båda kanalerna över taket och skicka ett ogiltigt block i taget. Prova NaN i limiterflaggan, NaN, +∞ och −∞ i taket, oändlig in- och utnivå och kompressionsförhållandet noll. Varje körning ska ge samma utsignal som en referenskörning med den senast giltiga inställningen, även efter att ljudmotorn återskapats.
+
+## 2. Fastställ när utgångstaket ska gälla
+
+**Prioritet hög.** Vid växling mellan aktiv och inaktiv behandling blandar kärnan in den fördröjda, obehandlade signalen efter limitern under 50 ms. En insignal över taket kan därför ge en utsignal över taket redan under övergången. Provkörning med taket −20 dBFS gav −8,3 dBFS under de första 30 ms efter avstängning. I desktopappen sker detta vid varje växling av Bypass och vid byte till en utgång som inte är vald för behandling. I helt inaktivt läge är genomsläpp av originalsignalen avsiktligt. [Övertoning och signalordning](../../../dsp/src/kernel.rs)
+
+Audio Unit släpper dessutom igenom värdens signal utan tak när kärnan ännu inte är skapad, när värdens inhämtning returnerar fel och när färre än två buffertar levereras. [Audio Units renderkod](../../../AU/AudioCurveAudioUnit.swift)
+
+**Beslut före implementation.** Ange för varje driftläge om användaren ska kunna lita på det inställda taket. Det gäller aktiv behandling, båda övertoningsriktningarna, inaktiv utgång, värdens bypass, uttryckligen avstängd limiter och AU:ns genomsläpp innan kärnan finns. Om ett läge ska ge transparent genomsläpp måste användaren kunna se när nivåskyddet upphör. Om taket ska gälla under en övertoning behöver skyddet omfatta den färdiga mixen.
+
+**Acceptanskriterium.** Växla i båda riktningarna under ihållande ton och korta transienter över taket. Mät båda kanalerna från samplen före växlingen till efter avslutad övertoning. I skyddade lägen ska både sampeltoppar och toppar mellan sampel klara den beslutade digitala gränsen enligt en dokumenterad mätmetod. I lägen med transparent genomsläpp ska utsignalen efter övertoningen överensstämma med den tidsjusterade insignalen.
+
+**Beslut 28 november 2026.**
+
+| Driftläge | Tak |
+|---|---|
+| Aktiv behandling | Gäller |
+| Övertoning till aktivt och till inaktivt | Gäller för den färdiga mixen |
+| Helt inaktivt (Bypass, utgång som inte valts) | Släpps. Limitern släpper mjukt till transparent genomsläpp med klämning vid 0 dBFS |
+| Uttryckligen avstängd limiter | Gäller inte. Klämning vid 0 dBFS |
+| AU utan kärna eller med fel från värdens inhämtning | Tystnad |
+| Värdens bypass i AU | Beslutas i avsnitt 3 |
+
+Desktopappen visar redan när Bypass är på och vilka utgångar som behandlas. Det räcker som besked om att nivåskyddet är släppt.
+
+**Status: implementerat.**
+
+- Övertoningen sker nu före limitern. Originalsignalen fördröjs bara med bandens framförhållning, så den totala latensen är oförändrad.
+- Limitern bär klämnivån genom fördröjningen tillsammans med samplet. Ett ändrat tak börjar därför gälla med framförhållningen, och de sampel som redan är på väg klipps inte hårt. Det gäller även när användaren sänker taket under aktiv behandling, där den gamla koden hårdklämde 184 sampel i provet.
+- Limiterns förstärkning räknas i f64. I f32 stannade releasen ungefär 2·10⁻⁴ under ett, så en släppt limiter blev aldrig helt transparent.
+- AU:n nollar utbuffertarna när kärnan saknas, när värdens inhämtning returnerar fel eller när färre än två buffertar levereras.
+- Tester: `ceiling_holds_through_the_fade_to_inactive`, `ceiling_holds_through_the_fade_to_active` ([kernel.rs](../../../dsp/tests/kernel.rs)) och `lowered_ceiling_does_not_hard_clip_samples_in_flight` ([limiter.rs](../../../dsp/tests/limiter.rs)). Det som återstår att mäta är toppar mellan sampel under övertoningen och korta transienter. AU:ns felväg saknar automatiskt test.
+
+## 3. Bevara Audio Units tidsläge vid bypass
+
+**Prioritet medel.** Vid 48 kHz rapporterar Audio Unit 400 sampels DSP-latens, cirka 8,33 ms. Värdens bypass skickar ljudet direkt vidare. Vid återgång nollställs kärnans tillstånd. Skillnaden kan ge en hörbar tidsförskjutning eller fasfel vid parallell mixning. Styrtråden skriver dessutom till samma bypassflagga som ljudtråden läser utan synkronisering. [Audio Units renderkod](../../../AU/AudioCurveAudioUnit.swift) · [Latenstest](../../../dsp/tests/ffi.rs)
+
+Latenskompensation räcker inte för ett ljudlöst byte. Filterbanken är ett LR4-träd med allpasskompensering. Den summerar till platt amplitud men har frekvensberoende gruppfördröjning, som inte ingår i den rapporterade latensen. Behandlad signal och tidsjusterad originalsignal tar därför inte ut varandra, inte ens vid styrka 0. En övertoning mellan dem ger kortvarig kamfiltrering. Detsamma gäller kärnans egen övertoning i avsnitt 2. [Filterbanken](../../../dsp/src/filterbank.rs)
+
+**Föreslagen design.** Låt ljudtråden läsa bypassbegäran atomärt och sköta övergången mellan behandlad signal och latenskompenserad originalsignal. Utgå från kärnans faktiska latens vid aktuell samplingsfrekvens. Välj mellan att låta originalsignalen passera samma allpassfilter som filterbanken och att acceptera kamfiltreringen under övertoningen. Samordna valet av nivåskydd med beslutet i avsnitt 2.
+
+**Acceptanskriterium.** Verifiera bypass med en impuls i varje kanal vid 44,1, 48 och 96 kHz. Impulsen ska komma ut efter exakt rapporterat antal sampel. Växla upprepade gånger under en kontinuerlig signal och kontrollera att varken ett tidshopp eller ett tomt ljudblock uppstår. Mät amplitudfelet under övertoningen med rosa brus och dokumentera det mot det valda alternativet. Kontrollera att ljudtråden kan läsa bypassbegäran utan lås eller allokering.
+
+## 4. Gör autoläget oberoende av stereopolaritet och värdens blockstorlek
+
+**Prioritet medel.** Klassificeraren summerar vänster och höger kanal före effektberäkningen. Två lika starka signaler med motsatt polaritet tar då ut varandra och registreras som tystnad. Provkörning med talliknande pulser gav talvikten 0,91 med samma polaritet och 0,50, oförändrat startvärde, med omvänd höger kanal. Kärnan använder dessutom klassificeringen från slutet av ett ljudblock för att bearbeta hela blocket. Det gör att tidpunkten för en ändrad förstärkning kan bero på värdens buffertstorlek. [Klassificeraren](../../../dsp/src/classifier.rs) · [Tillämpning av talvikt](../../../dsp/src/kernel.rs)
+
+**Föreslagen design.** Beräkna medeleffekten över de två kanalerna. Låt ett nytt klassificeringsbeslut påverka ljudet från nästa interna analysram, med ramgränser som följer signalens tidslinje.
+
+**Acceptanskriterier.**
+
+- Kör samma tal- och musikexempel med normal och omvänd polaritet i höger kanal. Klassificerarens talvikt ska följa samma förlopp i båda körningarna.
+- Rendera samma stereosignal med skilda tal- och musikprofiler, först med fasta block och sedan med växlande och udda blockstorlekar. Jämför utsignalerna sampel för sampel, även där klassificeringen växlar.
+
+## 5. Undvik subnormala tal i ljudtråden
+
+**Prioritet medel inför porten till Linux och Windows.** Ingen del av kedjan hanterar subnormala tal. Vid digital tystnad klingar biquadfiltrens tillstånd (f32) och kompressorernas effektmedelvärde (f64) av mot subnormala värden. Apple Silicon räknar med dem utan märkbar kostnad. På x86 kan varje operation bli mångfalt långsammare, vilket med 12 kompressorer och 99 filtersektioner per öra kan ge ljudavbrott i början av en paus. [Biquad](../../../dsp/src/biquad.rs) · [Kompressorn](../../../dsp/src/compressor.rs)
+
+**Föreslagen design.** Sätt FTZ och DAZ i början av varje anrop till `process` på x86 och återställ det tidigare läget efteråt, eftersom värdens tråd delas med andra insticksprogram. Komplettera med att nollställa filter- och detektortillstånd under en tröskel, så att beteendet inte beror på värdens flyttalsläge.
+
+**Acceptanskriterium.** Mät tid per block på x86 under 10 s digital tystnad efter en ton på −6 dBFS. Ingen blocktid efter tonen får överstiga den största blocktiden under tonen med mer än en dokumenterad marginal. Utsignalen under tystnaden ska vara exakt noll.
+
+## 6. Dokumentera nivåbegränsning per öra
+
+**Prioritet låg.** Bandbudget och slutlimiter arbetar oberoende per kanal. Det är avsiktligt för hörselkompensation, där taket gäller per öra och ett öra inte ska dämpas av det andra. I professionell ljudproduktion flyttar oberoende begränsning stereobilden när bara den ena kanalen når taket. [Bandbudgeten](../../../dsp/src/kernel.rs) · [Limitern](../../../dsp/src/limiter.rs)
+
+**Föreslagen design.** Beskriv beteendet i AU:ns dokumentation och i README. Om professionell användning blir ett krav, besluta om en valfri kopplad limiter. Bandbudgeten ska fortsatt arbeta per öra.
+
+**Acceptanskriterium.** Dokumentationen anger att taket gäller per kanal och att stereobilden kan påverkas när en kanal begränsas.
+
+## 7. Utöka testerna till fler samplingsfrekvenser
+
+**Prioritet medel.** Kärnans tester och mätningar körs bara vid 48 kHz. Den lägsta delningsfrekvensen ligger vid cirka 177 Hz. Vid 96 och 192 kHz ligger den mycket lågt i förhållande till samplingsfrekvensen, där biquadfilter i transponerad direktform med f32-tillstånd ger mer kvantiseringsbrus. Vid 44,1 kHz och lägre slås band ovanför 0,45 · fs ihop. Inget av detta är mätt. [Kärnans tester](../../../dsp/tests/kernel.rs) · [Mätprogrammet](../../../dsp/examples/measure.rs)
+
+`cargo test --release` kompilerar inte, eftersom `assert_no_alloc` tar bort `AllocDisabler` i releasebyggen. Mätningar som kräver releaseprestanda kan därför inte köras som tester.
+
+**Föreslagen design.** Parametrisera nivåskydds-, latens- och distorsionstesterna över 44,1, 48, 96 och 192 kHz. Låt allokeringskontrollen vara villkorad på samma sätt som `assert_no_alloc`, så att testsviten kompilerar i båda byggprofilerna.
+
+**Acceptanskriterium.** Testsviten kompilerar och passerar med och utan `--release`. Mätrapporten visar THD+N, brusgolv, toppar mellan sampel och latens för varje samplingsfrekvens, med absoluta gränser enligt avsnitt 8.
+
+## 8. Verifiera prestandan för den avsedda utrustningen
+
+**Hörapparater.** DSP-taket anges i dBFS. För att bedöma högsta ljudtryck vid örat måste den avsedda kombinationen av utgång, volyminställning och hörtelefon vara känd. Projektet beskriver hörseltestet som okalibrerat. Specificera hårdvarukombination och akustiska acceptansgränser före mätning. Dokumentera sedan bland annat maximal akustisk utnivå och förstärkning med kopplare eller öronsimulator enligt tillämplig metod. [Projektets produktbeskrivning](../../../README.md) · [IEC 60118-0:2022](https://webstore.iec.ch/en/publication/62974)
+
+Besluta också om AU:n ska användas med mikrofonsignal i realtid. Kärnans 8,33 ms plus värdens in- och utbuffertar överstiger då vanligen cirka 10 ms, där fördröjt och direkt ljud i öppna hörlurar ger hörbar kamfiltrering. För uppspelning från program spelar fördröjningen ingen roll, eftersom värden kompenserar för rapporterad latens.
+
+**Professionell ljudutrustning.** Projektets mätrapport jämför bland annat distorsion, intermodulation och toppar mellan sampel mellan två programversioner. För en produktbedömning behöver varje mätetal också en absolut acceptansgräns, ett driftläge och reproducerbara provvillkor. Specificera dessa för den avsedda användningen. Mät total latens genom värd och ljudgränssnitt separat från kärnans rapporterade fördröjning. [Befintlig mätrapport](../../../dsp/measurements/report.md) · [AES17-2020](https://aes.org/publications/standards-store/?id=21)
+
+**Underlag för beslut.** Granskningen fastställer kodens signalordning och identifierar ovanstående risker. Limiterns tak med 4x-interpolerad toppdetektering och hård begränsning håller i aktivt läge, icke-ändliga insignaler rensas på två ställen och ljudtråden allokerar inte. En bedömning av kravuppfyllelse återstår tills produktkraven är beslutade och mätresultaten kan knytas till en viss programversion, konfiguration och hårdvara.
