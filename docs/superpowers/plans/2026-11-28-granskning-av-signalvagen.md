@@ -107,7 +107,7 @@ Latenskompensation räcker inte för ett ljudlöst byte. Filterbanken är ett LR
 - På x86-64 sätter `FtzGuard` FTZ och DAZ under varje anrop till `Handle::process` och återställer värdens läge efteråt.
 - Före ändringen gav en ton följd av tystnad 46 500 subnormala sampel i utsignalen. Kompressorns effektvärde, bandbudgetens dämpning och mätarnas effektvärde passerade också det subnormala intervallet. Nu är utsignalen exakt noll och inget tillstånd blir subnormalt.
 - Tester: ett enhetstest per tillstånd i `biquad.rs`, `compressor.rs`, `meters.rs` och `kernel.rs`, `silence_after_a_tone_never_outputs_subnormal_samples` ([kernel.rs](../../../dsp/tests/kernel.rs)) och `guard_sets_and_restores_ftz_daz`, som bara körs på x86-64.
-- Koden kompilerar för `x86_64-apple-darwin`, men varken `guard_sets_and_restores_ftz_daz` eller tidsmätningen per block är körd, eftersom byggdatorn saknar x86-körning (Rosetta 2 är inte installerat). Båda återstår på riktig x86-hårdvara eller i CI.
+- Hela DSP-sviten, även `guard_sets_and_restores_ftz_daz`, passerar som `x86_64-apple-darwin` under Rosetta 2. Tidsmätningen per block återstår på riktig x86-hårdvara, eftersom tider under Rosetta inte är representativa.
 
 ## 6. Dokumentera nivåbegränsning per öra
 
