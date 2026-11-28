@@ -124,11 +124,12 @@ pub fn show(ui: &mut Ui, m: &mut AppModel, now: Instant) {
         );
     }
 
+    let alone = editor.gain_ears.single().is_some();
     let bar = |ear: Ear, band: usize, value: f64| {
-        let r = bar_rect(&g, ear, band, value);
+        let r = bar_rect(&g, ear, alone, band, value);
         r.translate(rect.min.to_vec2())
     };
-    for ear in [Ear::Left, Ear::Right] {
+    for &ear in editor.gain_ears.shown() {
         let color = theme::ear_color(ear);
         let ((speech_rx, music_rx), effect) = &fits[ear_index(ear)];
         let trims = profile.trim(ear);
@@ -212,13 +213,15 @@ fn ear_index(ear: Ear) -> usize {
     }
 }
 
-/// A bar from 0 dB to `value`, left of the slot centre for the left ear, right of it for the right.
-fn bar_rect(g: &GainGeometry, ear: Ear, band: usize, value: f64) -> Rect {
+/// A bar from 0 dB to `value`: centred in the slot when its ear is shown `alone`, otherwise
+/// left of the slot centre for the left ear and right of it for the right.
+fn bar_rect(g: &GainGeometry, ear: Ear, alone: bool, band: usize, value: f64) -> Rect {
     let center = g.x(band) as f32;
     let bw = g.bar_width() as f32;
-    let x = match ear {
-        Ear::Left => center - bw - 1.0,
-        Ear::Right => center + 1.0,
+    let x = match (alone, ear) {
+        (true, _) => center - bw / 2.0,
+        (false, Ear::Left) => center - bw - 1.0,
+        (false, Ear::Right) => center + 1.0,
     };
     let (y0, y1) = (g.y(0.0) as f32, g.y(value) as f32);
     Rect::from_min_size(pos2(x, y0.min(y1)), vec2(bw, (y1 - y0).abs().max(1.0)))

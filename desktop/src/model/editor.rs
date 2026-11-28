@@ -21,6 +21,34 @@ pub enum Pane {
     Spectrum,
 }
 
+/// Which ears the gain chart shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GainEars {
+    Left,
+    Right,
+    #[default]
+    Both,
+}
+
+impl GainEars {
+    pub fn shown(self) -> &'static [Ear] {
+        match self {
+            GainEars::Left => &[Ear::Left],
+            GainEars::Right => &[Ear::Right],
+            GainEars::Both => &[Ear::Left, Ear::Right],
+        }
+    }
+
+    /// The ear shown alone, if only one is.
+    pub fn single(self) -> Option<Ear> {
+        match self {
+            GainEars::Left => Some(Ear::Left),
+            GainEars::Right => Some(Ear::Right),
+            GainEars::Both => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrimSelection {
     pub ear: Ear,
@@ -39,6 +67,8 @@ pub struct Editor {
     pub selection: Option<PointSelection>,
     pub trim_selection: Option<TrimSelection>,
     pub active_ear: Ear,
+    /// Ears shown in the gain chart (`set_gain_ears` keeps the active ear on a shown one).
+    pub gain_ears: GainEars,
     pub pane: Pane,
     /// Digits typed for the selected point, shown in its label until Enter or Esc.
     pub typed_buffer: String,
@@ -61,12 +91,25 @@ impl Editor {
             selection: None,
             trim_selection: None,
             active_ear: Ear::Left,
+            gain_ears: GainEars::Both,
             pane: Pane::Audiogram,
             typed_buffer: String::new(),
             error: None,
             error_until: None,
             autosave_at: None,
             drag: None,
+        }
+    }
+
+    /// Shows `ears` in the gain chart. With one ear shown it becomes the active ear, and a
+    /// selected bar moves to it (same band), so keys never edit a hidden bar.
+    pub fn set_gain_ears(&mut self, ears: GainEars) {
+        self.gain_ears = ears;
+        if let Some(ear) = ears.single() {
+            self.active_ear = ear;
+            if let Some(t) = self.trim_selection.as_mut() {
+                t.ear = ear;
+            }
         }
     }
 

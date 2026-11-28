@@ -123,16 +123,19 @@ private struct SpectrumLegend: View {
     }
 }
 
-/// "✕ Left  ○ Right": a click picks the active ear.
+/// "✕ Left  ○ Right": a click picks the active ear. On the gain pane it picks the ears shown,
+/// with a third "Both" (the default).
 private struct EarLegend: View {
     let vm: PluginViewModel
+
+    private var onGain: Bool { vm.profile != nil && vm.view == .gain }
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(Ear.allCases, id: \.self) { ear in
-                let active = vm.activeEar == ear
+                let active = onGain ? vm.gainEars == GainEars(single: ear) : vm.activeEar == ear
                 Button {
-                    vm.activeEar = ear
+                    if onGain { vm.setGainEars(GainEars(single: ear)) } else { vm.activeEar = ear }
                 } label: {
                     HStack(spacing: 6) {
                         Text(verbatim: ear == .left ? "✕" : "○")
@@ -150,6 +153,24 @@ private struct EarLegend: View {
                 .buttonStyle(.plain)
                 .fixedSize()
                 .accessibilityLabel(ear == .left ? Text("Left ear") : Text("Right ear"))
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+            if onGain {
+                let active = vm.gainEars == .both
+                Button {
+                    vm.setGainEars(.both)
+                } label: {
+                    Text("Both", comment: "Spectrum: show both ears")
+                        .font(Theme.label.weight(active ? .semibold : .regular))
+                        .foregroundStyle(active ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 12).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.primary.opacity(active ? 0.08 : 0)))
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(active ? 0.25 : 0), lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityLabel(Text("Both ears"))
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
             Spacer()

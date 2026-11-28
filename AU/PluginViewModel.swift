@@ -10,6 +10,30 @@ enum Pane: String, CaseIterable, Identifiable {
 
 enum SpectrumEars { case left, right, both }
 
+/// Which ears the gain chart shows.
+enum GainEars {
+    case left, right, both
+
+    var shown: [Ear] {
+        switch self {
+        case .left: [.left]
+        case .right: [.right]
+        case .both: [.left, .right]
+        }
+    }
+
+    /// The ear shown alone, if only one is.
+    var single: Ear? {
+        switch self {
+        case .left: .left
+        case .right: .right
+        case .both: nil
+        }
+    }
+
+    init(single ear: Ear) { self = ear == .left ? .left : .right }
+}
+
 enum AutoLevelUIState: Equatable {
     case idle
     case measuring(remaining: Int)
@@ -74,6 +98,8 @@ final class PluginViewModel {
     var meters: ac_meters = PluginViewModel.silentMeters
     var spectrum: ac_spectrum?
     var spectrumEars: SpectrumEars = .both
+    /// Ears shown in the gain chart; change it with `setGainEars`.
+    private(set) var gainEars: GainEars = .both
     var autoLevelState: AutoLevelUIState = .idle
     var errorMessage: String?
     /// System output device right now, all output devices, and where processing is enabled.
@@ -382,6 +408,21 @@ final class PluginViewModel {
                       comment: "Gain bar label: ear initial, band frequency, trim, resulting gain")
     }
 
+    /// Shows `ears` in the gain chart. With one ear shown it becomes the active ear, and a
+    /// selected bar moves to it (same band), so keys never edit a hidden bar.
+    func setGainEars(_ ears: GainEars) {
+        gainEars = ears
+        guard let ear = ears.single else { return }
+        activeEar = ear
+        if let t = trimSelection { trimSelection = TrimSelection(ear: ear, band: t.band) }
+    }
+
+    /// The bar under `pt`: with one ear shown its bar fills the band slot.
+    private func gainHit(_ g: GainGeometry, _ pt: CGPoint) -> TrimSelection? {
+        guard let t = g.hit(pt) else { return nil }
+        return TrimSelection(ear: gainEars.single ?? t.ear, band: t.band)
+    }
+
     func accessibilityAdjust(_ s: PointSelection, up: Bool) {
         guard var p = profile else { return }
         selection = s; activeEar = s.ear
@@ -483,7 +524,8 @@ final class PluginViewModel {
         if pane == .audiogram {
             selection = p.audiogram(activeEar).points.first.map { PointSelection(ear: activeEar, frequencyHz: $0.frequencyHz) }
         } else {
-            trimSelection = TrimSelection(ear: activeEar, band: 0)
+            // The audiogram's picker can make a hidden ear active: start on the one shown.
+            trimSelection = TrimSelection(ear: gainEars.single ?? activeEar, band: 0)
         }
     }
 
@@ -504,6 +546,8 @@ final class PluginViewModel {
             let ear: Ear = (trimSelection?.ear ?? activeEar) == .left ? .right : .left
             trimSelection = TrimSelection(ear: ear, band: trimSelection?.band ?? 0)
             activeEar = ear
+            // With one ear shown, Tab shows the other one instead of selecting a hidden bar.
+            if gainEars.single != nil { gainEars = GainEars(single: ear) }
         case .delete, .deleteForward:
             guard let t = trimSelection else { return .handled }
             AudiogramEditing.resetTrim(&p, ear: t.ear, band: t.band)
@@ -564,7 +608,7 @@ final class PluginViewModel {
     private func beginTrimDrag(_ p: HearingProfile, at pt: CGPoint, size: CGSize) {
         let range = gainRange
         let g = GainGeometry(size: size, range: range)
-        guard let t = g.hit(pt) else { trimSelection = nil; return }
+        guard let t = gainHit(g, pt) else { trimSelection = nil; return }
         trimSelection = t; activeEar = t.ear
         frozenGainRange = range
         dragTarget = .trim(t, startY: pt.y, startValue: p.trim(t.ear)[t.band], range: range)
@@ -598,7 +642,7 @@ final class PluginViewModel {
     /// Double click in the gain chart: reset that bar's trim.
     func resetTrim(at point: CGPoint, in size: CGSize) {
         guard view == .gain, var p = profile,
-              let t = GainGeometry(size: size, range: gainRange).hit(point) else { return }
+              let t = gainHit(GainGeometry(size: size, range: gainRange), point) else { return }
         trimSelection = t; activeEar = t.ear
         AudiogramEditing.resetTrim(&p, ear: t.ear, band: t.band)
         commit(p)

@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use audiocurve_app::i18n::{self, Lang};
 use audiocurve_app::model::editing_input::Key;
-use audiocurve_app::model::editor::{Editor, Pane, TrimSelection};
+use audiocurve_app::model::editor::{Editor, GainEars, Pane, TrimSelection};
 use audiocurve_app::ui::geometry::{GainGeometry, PlotGeometry};
 use audiocurve_core::editing::{self, PointSelection};
 use audiocurve_core::profile::{Ear, HearingProfile};
@@ -443,4 +443,113 @@ fn geometry_round_trips_frequency_and_db() {
         assert!(gg.y(10.0).is_finite());
         let _ = gg.hit(0.0, 0.0);
     }
+}
+
+#[test]
+fn gain_shows_both_ears_by_default() {
+    let (_d, e) = editor();
+    assert_eq!(e.gain_ears, GainEars::Both);
+    assert_eq!(GainEars::Both.shown(), &[Ear::Left, Ear::Right]);
+    assert_eq!(GainEars::Right.shown(), &[Ear::Right]);
+}
+
+#[test]
+fn choosing_one_ear_moves_the_active_ear_and_trim_selection_to_it() {
+    let (_d, mut e) = editor();
+    e.pane = Pane::Gain;
+    e.trim_selection = Some(TrimSelection {
+        ear: Ear::Left,
+        band: 4,
+    });
+    e.set_gain_ears(GainEars::Right);
+    assert_eq!(e.gain_ears, GainEars::Right);
+    assert_eq!(e.active_ear, Ear::Right);
+    assert_eq!(
+        e.trim_selection,
+        Some(TrimSelection {
+            ear: Ear::Right,
+            band: 4
+        })
+    );
+    // Back to both keeps the ear that was being edited.
+    e.set_gain_ears(GainEars::Both);
+    assert_eq!(e.active_ear, Ear::Right);
+    assert_eq!(
+        e.trim_selection,
+        Some(TrimSelection {
+            ear: Ear::Right,
+            band: 4
+        })
+    );
+}
+
+#[test]
+fn with_one_ear_shown_the_whole_band_slot_grabs_that_ear() {
+    let (_d, mut e) = editor();
+    e.pane = Pane::Gain;
+    e.set_gain_ears(GainEars::Right);
+    let range = -10.0..=50.0;
+    let g = GainGeometry::new(W, H, range.clone());
+    let slot = g.plot.width / 12.0;
+    let x = g.plot.min_x + slot * 3.5 - 3.0; // where the left bar is drawn with both ears
+    e.begin_drag(x, g.plot.min_y + 10.0, W, H, range.clone(), Instant::now());
+    assert_eq!(
+        e.trim_selection,
+        Some(TrimSelection {
+            ear: Ear::Right,
+            band: 3
+        })
+    );
+    e.end_drag();
+    e.reset_trim_at(x, g.plot.min_y + 10.0, W, H, range, Instant::now());
+    assert_eq!(
+        e.trim_selection,
+        Some(TrimSelection {
+            ear: Ear::Right,
+            band: 3
+        })
+    );
+}
+
+#[test]
+fn tab_with_one_ear_shown_shows_the_other_ear() {
+    let (_d, mut e) = editor();
+    e.pane = Pane::Gain;
+    e.set_gain_ears(GainEars::Left);
+    key(&mut e, Key::Up, false);
+    key(&mut e, Key::Tab, false);
+    assert_eq!(
+        e.trim_selection,
+        Some(TrimSelection {
+            ear: Ear::Right,
+            band: 0
+        })
+    );
+    assert_eq!(e.gain_ears, GainEars::Right);
+}
+
+#[test]
+fn keys_never_start_on_a_hidden_ear() {
+    let (_d, mut e) = editor();
+    e.pane = Pane::Gain;
+    e.set_gain_ears(GainEars::Left);
+    // The audiogram's picker changes the active ear without touching the gain chart.
+    e.active_ear = Ear::Right;
+    key(&mut e, Key::Up, false);
+    assert_eq!(
+        e.trim_selection,
+        Some(TrimSelection {
+            ear: Ear::Left,
+            band: 0
+        })
+    );
+    e.trim_selection = None;
+    key(&mut e, Key::Right, false);
+    assert_eq!(
+        e.trim_selection,
+        Some(TrimSelection {
+            ear: Ear::Left,
+            band: 0
+        })
+    );
 }

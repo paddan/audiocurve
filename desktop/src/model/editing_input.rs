@@ -10,7 +10,7 @@ use audiocurve_core::profile::{Ear, HearingProfile};
 use audiocurve_core::{BAND_COUNT, CENTERS};
 
 use crate::i18n::{self, Lang, tr, trf};
-use crate::model::editor::{Editor, Pane, TrimSelection};
+use crate::model::editor::{Editor, GainEars, Pane, TrimSelection};
 use crate::ui::geometry::{GainGeometry, HIT_RADIUS, PlotGeometry};
 
 /// The keys the editor reacts to. Modifier handling is the caller's: it drops key presses with
@@ -239,7 +239,7 @@ impl Editor {
             Key::Up | Key::Down => {
                 let Some(t) = self.trim_selection else {
                     self.trim_selection = Some(TrimSelection {
-                        ear: self.active_ear,
+                        ear: self.gain_key_ear(),
                         band: 0,
                     });
                     return true;
@@ -255,7 +255,7 @@ impl Editor {
             Key::Left | Key::Right => {
                 let Some(t) = self.trim_selection else {
                     self.trim_selection = Some(TrimSelection {
-                        ear: self.active_ear,
+                        ear: self.gain_key_ear(),
                         band: 0,
                     });
                     return true;
@@ -277,6 +277,14 @@ impl Editor {
                     band: self.trim_selection.map_or(0, |t| t.band),
                 });
                 self.active_ear = ear;
+                // With one ear shown, Tab shows the other one instead of selecting a hidden bar.
+                if self.gain_ears.single().is_some() {
+                    self.gain_ears = if ear == Ear::Left {
+                        GainEars::Left
+                    } else {
+                        GainEars::Right
+                    };
+                }
             }
             Key::Delete => {
                 let Some(t) = self.trim_selection else {
@@ -312,7 +320,7 @@ impl Editor {
             Pane::Audiogram => self.begin_point_drag(p, start, w, h, now),
             Pane::Gain => {
                 let g = GainGeometry::new(w, h, gain_range.clone());
-                let Some(t) = g.hit(x, y) else {
+                let Some(t) = self.gain_hit(&g, x, y) else {
                     self.trim_selection = None;
                     return;
                 };
@@ -457,6 +465,21 @@ impl Editor {
         self.drag = None;
     }
 
+    /// The bar under (x, y): with one ear shown its bar fills the band slot.
+    fn gain_hit(&self, g: &GainGeometry, x: f64, y: f64) -> Option<TrimSelection> {
+        let t = g.hit(x, y)?;
+        Some(TrimSelection {
+            ear: self.gain_ears.single().unwrap_or(t.ear),
+            ..t
+        })
+    }
+
+    /// The ear a key starts on in the gain chart: the one shown alone, else the active ear
+    /// (the audiogram's picker can make a hidden ear active).
+    fn gain_key_ear(&self) -> Ear {
+        self.gain_ears.single().unwrap_or(self.active_ear)
+    }
+
     /// Double click in the gain chart: sets that bar's trim back to 0.
     pub fn reset_trim_at(
         &mut self,
@@ -473,7 +496,7 @@ impl Editor {
         let Some(mut p) = self.profile.clone() else {
             return;
         };
-        let Some(t) = GainGeometry::new(w, h, gain_range).hit(x, y) else {
+        let Some(t) = self.gain_hit(&GainGeometry::new(w, h, gain_range), x, y) else {
             return;
         };
         self.trim_selection = Some(t);

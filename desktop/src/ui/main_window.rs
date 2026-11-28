@@ -14,7 +14,7 @@ use egui::{
 use crate::i18n::tr;
 use crate::model::app::AppModel;
 use crate::model::editing_input::fmt;
-use crate::model::editor::Pane;
+use crate::model::editor::{GainEars, Pane};
 use crate::model::status::{Tone, status_text};
 use crate::ui::spectrum::SpectrumEars;
 use crate::ui::widgets::{paint_card, secondary, segmented};
@@ -209,16 +209,32 @@ fn error_pill(ui: &mut Ui, chart: Rect, message: &str) {
         });
 }
 
-/// The active-ear picker and, on the gain pane, the key of the bars and ticks.
+/// The ear picker (on the gain pane: which ears are shown, Both by default) and, on the gain
+/// pane, the key of the bars and ticks.
 fn ear_legend(ui: &mut Ui, m: &mut AppModel) {
     let (l, r) = (fmt::ear_name(Ear::Left), fmt::ear_name(Ear::Right));
+    let gain = m.editor.profile.is_some() && m.editor.pane == Pane::Gain;
+    if !gain {
+        segmented(
+            ui,
+            &mut m.editor.active_ear,
+            &[(Ear::Left, l.as_str()), (Ear::Right, r.as_str())],
+        );
+        return;
+    }
+    let both = tr("Both");
+    let mut ears = m.editor.gain_ears;
     segmented(
         ui,
-        &mut m.editor.active_ear,
-        &[(Ear::Left, l.as_str()), (Ear::Right, r.as_str())],
+        &mut ears,
+        &[
+            (GainEars::Left, l.as_str()),
+            (GainEars::Right, r.as_str()),
+            (GainEars::Both, both.as_str()),
+        ],
     );
-    if m.editor.profile.is_none() || m.editor.pane != Pane::Gain {
-        return;
+    if ears != m.editor.gain_ears {
+        m.editor.set_gain_ears(ears);
     }
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let c = secondary(ui.visuals());

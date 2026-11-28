@@ -23,9 +23,10 @@ struct GainGeometry {
         plot.maxY - CGFloat((db - range.lowerBound) / (range.upperBound - range.lowerBound)) * plot.height
     }
 
-    func barRect(ear: Ear, band: Int, value: Double) -> CGRect {
+    /// Centred in the slot when its ear is shown `alone`, otherwise left or right of the centre.
+    func barRect(ear: Ear, alone: Bool = false, band: Int, value: Double) -> CGRect {
         let center = plot.minX + slotWidth * (CGFloat(band) + 0.5)
-        let x = ear == .left ? center - barWidth - 1 : center + 1
+        let x = alone ? center - barWidth / 2 : ear == .left ? center - barWidth - 1 : center + 1
         let y0 = y(0), y1 = y(value)
         return CGRect(x: x, y: min(y0, y1), width: barWidth, height: max(1, abs(y1 - y0)))
     }
@@ -52,6 +53,7 @@ struct GainView: View {
         let both: [Ear: (speech: [BandFitting], music: [BandFitting])]
         let trimSelection: TrimSelection?
         let label: String
+        let ears: GainEars
     }
 
     var body: some View {
@@ -59,7 +61,8 @@ struct GainView: View {
                             fits: [.left: vm.fitting(.left), .right: vm.fitting(.right)],
                             both: [.left: vm.fittings(.left), .right: vm.fittings(.right)],
                             trimSelection: vm.trimSelection,
-                            label: vm.trimSelection.map { vm.label(for: $0) } ?? "")
+                            label: vm.trimSelection.map { vm.label(for: $0) } ?? "",
+                            ears: vm.gainEars)
         GeometryReader { geo in
             Canvas { ctx, size in draw(ctx, size, snap) }
                 .contentShape(Rectangle())
@@ -108,13 +111,14 @@ struct GainView: View {
                      anchor: .top)
         }
 
-        for ear in Ear.allCases {
+        let alone = snap.ears.single != nil
+        for ear in snap.ears.shown {
             let color = Theme.color(ear)
             let fits = snap.fits[ear] ?? []
             let trims = profile.trim(ear)
             for band in 0..<Bands.count {
                 let soft = fits[band].gainSoftDB
-                let rect = g.barRect(ear: ear, band: band, value: soft)
+                let rect = g.barRect(ear: ear, alone: alone, band: band, value: soft)
                 let trimmed = trims[band] != 0
                 ctx.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(color.opacity(trimmed ? 0.85 : 0.6)))
                 // Gain for loud input: dashed marker across the bar.
@@ -140,7 +144,7 @@ struct GainView: View {
 
         if let t = snap.trimSelection, let tf = snap.fits[t.ear], tf.indices.contains(t.band) {
             let soft = tf[t.band].gainSoftDB
-            let rect = g.barRect(ear: t.ear, band: t.band, value: soft)
+            let rect = g.barRect(ear: t.ear, alone: snap.ears.single != nil, band: t.band, value: soft)
             ctx.stroke(Path(roundedRect: rect.insetBy(dx: -3, dy: -3), cornerRadius: 4),
                        with: .color(Color.accentColor), lineWidth: 2)
             ctx.drawPill(snap.label, near: CGPoint(x: rect.midX, y: rect.minY), gap: 10, in: g.plot,
@@ -156,7 +160,7 @@ struct GainView: View {
 
     private var items: [BarItem] {
         guard let p = vm.profile else { return [] }
-        return Ear.allCases.flatMap { ear in
+        return vm.gainEars.shown.flatMap { ear in
             (0..<Bands.count).map { BarItem(sel: TrimSelection(ear: ear, band: $0), trim: p.trim(ear)[$0]) }
         }
     }
@@ -164,7 +168,7 @@ struct GainView: View {
     @ViewBuilder private func barElements(_ size: CGSize) -> some View {
         let g = GainGeometry(size: size, range: vm.gainRange)
         ForEach(items) { item in
-            let r = g.barRect(ear: item.sel.ear, band: item.sel.band, value: 0)
+            let r = g.barRect(ear: item.sel.ear, alone: vm.gainEars.single != nil, band: item.sel.band, value: 0)
             Rectangle().fill(Color.clear)
                 .frame(width: g.barWidth, height: g.plot.height)
                 .position(x: r.midX, y: g.plot.midY)
