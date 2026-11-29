@@ -17,7 +17,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libpipewire-0.3-dev clang
 
       - name: Toolchain
         run: rustup update stable && rustup default stable

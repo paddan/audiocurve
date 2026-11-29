@@ -3,12 +3,15 @@
 //! the fake platform: demo outputs and a fake route fed with noise in real time, over a store
 //! of its own in the temporary directory.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use audiocurve_app::i18n::{self, Lang, tr};
 use audiocurve_app::lifecycle::{self, CloseAction};
 use audiocurve_app::model::app::{AppModel, UiRequest};
 use audiocurve_app::ui::{main_window, settings, theme};
+#[cfg(not(target_os = "linux"))]
 use audiocurve_core::store::ProfileStore;
 use egui::{
     Align, CentralPanel, Id, Key, Layout, Modal, Modifiers, RichText, ViewportBuilder,
@@ -16,7 +19,10 @@ use egui::{
 };
 
 struct App {
-    m: AppModel,
+    /// Always `Some` while the app runs; taken back by `give_back` when the window's run ends.
+    model: Option<AppModel>,
+    /// On Linux, where the model outlives each window run: where the model goes back to.
+    give_back: Option<Rc<RefCell<Option<AppModel>>>>,
     settings_open: bool,
     /// Frames left in which the Settings window takes focus (opened, or opened again while
     /// behind).
@@ -29,16 +35,28 @@ struct App {
     /// `NSApplication.isActive` at the last tick, for the reopen edge.
     was_active: bool,
     ask_launch_at_login: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     quit_signal: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The launch-at-login question's flag outlives the window run on Linux.
+    #[cfg(target_os = "linux")]
+    ask_slot: Rc<std::cell::Cell<bool>>,
+    #[cfg(target_os = "linux")]
+    show_requests: audiocurve_app::platform::linux::single_instance::ShowRequests,
 }
 
 impl App {
+    fn m(&mut self) -> &mut AppModel {
+        self.model
+            .as_mut()
+            .expect("the model lives as long as the app")
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn new(cc: &eframe::CreationContext<'_>) -> App {
         theme::apply(&cc.egui_ctx);
         #[cfg(target_os = "macos")]
         let (platform, launch, quit_signal) = mac::platform(&cc.egui_ctx);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let (platform, launch) = fake_platform();
         let visible = lifecycle::starts_visible(launch.from_login_item);
         let now = Instant::now();
@@ -54,7 +72,8 @@ impl App {
         let mut m = AppModel::new(platform, store, launch, now);
         let ask_launch_at_login = m.take_launch_at_login_question();
         let mut app = App {
-            m,
+            model: Some(m),
+            give_back: None,
             settings_open: false,
             focus_settings: 0,
             window_visible: true,
@@ -76,7 +95,7 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         self.window_visible = true;
-        self.m.set_window_open(true);
+        self.m().set_window_open(true);
     }
 
     /// Hides the main window; in background mode the Dock icon goes too.
@@ -85,7 +104,7 @@ impl App {
         self.window_visible = false;
         // A child viewport goes with its hidden parent.
         self.settings_open = false;
-        self.m.set_window_open(false);
+        self.m().set_window_open(false);
         #[cfg(target_os = "macos")]
         mac::deactivate();
     }
@@ -93,22 +112,29 @@ impl App {
     /// The main window's close button: hides in background mode, quits otherwise. The fake
     /// platform has no menu bar item to come back through, so there it always quits.
     fn handle_close_request(&mut self, ctx: &egui::Context, now: Instant) {
-        if self.m.is_shut_down() || !ctx.input(|i| i.viewport().close_requested()) {
+        if self.m().is_shut_down() || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        let action = if cfg!(target_os = "macos") {
-            lifecycle::on_close_request(self.m.mode())
+        let action = if cfg!(any(target_os = "macos", target_os = "linux")) {
+            lifecycle::on_close_request(self.m().mode())
         } else {
             CloseAction::Quit
         };
-        self.m.hearing_window_closed(now);
+        self.m().hearing_window_closed(now);
         match action {
+            // A Wayland window cannot be shown again once hidden: the close goes ahead, the
+            // window's run ends and `main` keeps the app running without a window.
+            CloseAction::Hide if cfg!(target_os = "linux") => {
+                self.window_visible = false;
+                self.settings_open = false;
+                self.m().set_window_open(false);
+            }
             CloseAction::Hide => {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.hide_window(ctx);
             }
             // Tears the route down before the process ends; the close goes ahead.
-            CloseAction::Quit => self.m.quit(),
+            CloseAction::Quit => self.m().quit(),
         }
     }
 
@@ -129,10 +155,10 @@ impl App {
     /// Ticks at the model's next deadline, and more often while meters show or while hidden.
     fn schedule_repaint(&mut self, ctx: &egui::Context, now: Instant) {
         let until = self
-            .m
+            .m()
             .next_deadline()
             .map(|d| d.saturating_duration_since(now));
-        let meters = self.m.hearing().is_none();
+        let meters = self.m().hearing().is_none();
         ctx.request_repaint_after(lifecycle::next_repaint(until, self.window_visible, meters));
     }
 
@@ -162,7 +188,7 @@ impl App {
         if let Some(on) = answer {
             self.ask_launch_at_login = false;
             if on {
-                self.m.set_launch_at_login(true);
+                self.m().set_launch_at_login(true);
             }
         }
     }
@@ -174,12 +200,17 @@ impl eframe::App for App {
         if std::mem::take(&mut self.start_hidden) {
             self.hide_window(ctx);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.quit_signal.load(std::sync::atomic::Ordering::Relaxed) {
-            self.m.quit();
+            self.m().quit();
         }
-        self.m.tick(now);
-        for request in self.m.take_ui_requests() {
+        // Another start asked for the window: it is open, so bring it forward.
+        #[cfg(target_os = "linux")]
+        if self.show_requests.take() {
+            self.show_window(ctx);
+        }
+        self.m().tick(now);
+        for request in self.m().take_ui_requests() {
             if request == UiRequest::OpenSettings {
                 // Settings is a child of the main window, so a hidden main window is shown too.
                 // On macOS `Visible(true)` is `makeKeyAndOrderFront`, applied after Settings'
@@ -189,7 +220,7 @@ impl eframe::App for App {
                 if !self.window_visible {
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     self.window_visible = true;
-                    self.m.set_window_open(true);
+                    self.m().set_window_open(true);
                 }
             } else {
                 self.show_window(ctx);
@@ -197,7 +228,7 @@ impl eframe::App for App {
         }
         self.handle_close_request(ctx, now);
         self.check_reopen(ctx, now);
-        if self.m.is_shut_down() {
+        if self.m().is_shut_down() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
@@ -210,10 +241,12 @@ impl eframe::App for App {
             self.settings_open = true;
             self.focus_settings = settings::FOCUS_FRAMES;
         }
-        CentralPanel::default().show(ui, |ui| main_window::show(ui, &mut self.m, now));
+        CentralPanel::default().show(ui, |ui| main_window::show(ui, self.m(), now));
         settings::show(
             ui.ctx(),
-            &mut self.m,
+            self.model
+                .as_mut()
+                .expect("the model lives as long as the app"),
             &mut self.settings_open,
             &mut self.focus_settings,
         );
@@ -222,12 +255,27 @@ impl eframe::App for App {
         }
     }
 
+    /// Elsewhere the app ends with its window. On Linux it outlives each window run, and
+    /// `main` decides when it quits.
     fn on_exit(&mut self) {
-        self.m.quit();
+        if self.give_back.is_none() {
+            self.m().quit();
+        }
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+impl Drop for App {
+    /// On Linux the model goes back to `main` for the windowless loop and the next window.
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.ask_slot.set(self.ask_launch_at_login);
+        if let (Some(slot), Some(m)) = (&self.give_back, self.model.take()) {
+            *slot.borrow_mut() = Some(m);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn fake_platform() -> (
     audiocurve_app::platform::Platform,
     audiocurve_app::model::app::Launch,
@@ -244,25 +292,35 @@ fn fake_platform() -> (
 fn main() -> eframe::Result {
     let locale = sys_locale::get_locale().unwrap_or_default();
     i18n::set_lang(Lang::from_locale(&locale));
+    #[cfg(target_os = "linux")]
+    return linux::main();
     #[cfg(target_os = "macos")]
     if let Some(mode) = std::env::var_os("AUDIOCURVE_TEST_ROUTE_THEN_WAIT") {
         mac::route_then_wait(&mode.to_string_lossy());
     }
-    #[allow(unused_mut)]
-    let mut options = eframe::NativeOptions {
+    #[cfg(not(target_os = "linux"))]
+    {
+        #[allow(unused_mut)]
+        let mut options = native_options();
+        #[cfg(target_os = "macos")]
+        mac::configure(&mut options);
+        eframe::run_native(
+            "AudioCurve",
+            options,
+            Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        )
+    }
+}
+
+fn native_options() -> eframe::NativeOptions {
+    eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("AudioCurve")
+            .with_app_id("se.lindefors.audiocurve")
             .with_inner_size([900.0, 720.0])
             .with_min_inner_size(main_window::MIN_WINDOW_SIZE),
         ..Default::default()
-    };
-    #[cfg(target_os = "macos")]
-    mac::configure(&mut options);
-    eframe::run_native(
-        "AudioCurve",
-        options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    )
+    }
 }
 
 /// The macOS side of the lifecycle: the event loop's activation policy, the login item check,
@@ -475,5 +533,311 @@ mod mac {
             .filter_map(hal::device_uid)
             .filter(|uid| hal::is_own_route(uid))
             .count()
+    }
+}
+
+/// The Linux side of the lifecycle. The model lives here, outside eframe: closing the window
+/// in background mode ends the window's run (`run_and_return`), a windowless loop keeps ticking
+/// the model, and a show request (the tray, another start) starts a new run. Signals and panics
+/// give the user's default output back before the process ends.
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    use audiocurve_app::engine::{Engine, SharedEngine};
+    use audiocurve_app::lifecycle::{self, HiddenStep, hidden_step};
+    use audiocurve_app::model::app::{AppModel, Launch, UiRequest};
+    use audiocurve_app::platform::events::Waker;
+    use audiocurve_app::platform::linux::pw::Pw;
+    use audiocurve_app::platform::linux::single_instance::{Instance, ShowRequests, claim};
+    use audiocurve_app::platform::linux::{is_data_thread, linux_platform};
+    use audiocurve_core::store::ProfileStore;
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    use signal_hook::iterator::Signals;
+
+    use super::{App, settings, theme};
+
+    /// How long a teardown waits for PipeWire to have the user's default back.
+    const RELEASE_WAIT: Duration = Duration::from_millis(1000);
+    /// At login the tray icon waits this long: GNOME's AppIndicator extension loses one
+    /// registered before it is ready (`X-GNOME-Autostart-Delay` is ignored by systemd-started
+    /// sessions).
+    const LOGIN_TRAY_DELAY: Duration = Duration::from_secs(5);
+    /// After a quit signal the app has this long to quit by itself; then the signal thread gives
+    /// the default back and ends the process.
+    const QUIT_WATCHDOG: Duration = Duration::from_secs(2);
+
+    /// Wakes the windowless loop.
+    #[derive(Default)]
+    struct Parker {
+        woken: Mutex<bool>,
+        cv: Condvar,
+    }
+
+    impl Parker {
+        fn unpark(&self) {
+            *self.woken.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            self.cv.notify_one();
+        }
+
+        fn park_timeout(&self, d: Duration) {
+            let g = self.woken.lock().unwrap_or_else(|e| e.into_inner());
+            let (mut g, _) = self
+                .cv
+                .wait_timeout_while(g, d, |w| !*w)
+                .unwrap_or_else(|e| e.into_inner());
+            *g = false;
+        }
+    }
+
+    /// The waker: repaints the window while one runs, and wakes the windowless loop.
+    fn waker(parker: &Arc<Parker>, ctx: &Arc<Mutex<Option<egui::Context>>>) -> Waker {
+        let (parker, ctx) = (parker.clone(), ctx.clone());
+        Arc::new(move || {
+            if let Some(c) = ctx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                c.request_repaint();
+            }
+            parker.unpark();
+        })
+    }
+
+    pub fn main() -> eframe::Result {
+        if let Some(mode) = std::env::var_os("AUDIOCURVE_TEST_ROUTE_THEN_WAIT") {
+            route_then_wait(&mode.to_string_lossy());
+        }
+        let parker = Arc::new(Parker::default());
+        let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::default();
+        let waker = waker(&parker, &ctx_slot);
+        let show_requests = match claim(waker.clone()) {
+            Instance::First(s) => s,
+            Instance::Other => return Ok(()),
+        };
+        let from_login_item = std::env::args().any(|a| a == "--login-item");
+        let tray_delay = if from_login_item {
+            LOGIN_TRAY_DELAY
+        } else {
+            Duration::ZERO
+        };
+        let (platform, pw) = match linux_platform(waker.clone(), tray_delay) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("AudioCurve: {e}");
+                std::process::exit(1);
+            }
+        };
+        install_panic_release(pw.clone());
+        let quit = quit_on_signals(waker, pw.clone());
+        let mut m = AppModel::new(
+            platform,
+            ProfileStore::standard(),
+            Launch { from_login_item },
+            Instant::now(),
+        );
+        let ask = Rc::new(Cell::new(m.take_launch_at_login_question()));
+        let slot = Rc::new(RefCell::new(Some(m)));
+        let mut show = lifecycle::starts_visible(from_login_item);
+        let mut open_settings = false;
+        loop {
+            if show {
+                show = false;
+                run_window(
+                    &slot,
+                    &ctx_slot,
+                    &quit,
+                    &show_requests,
+                    &ask,
+                    std::mem::take(&mut open_settings),
+                );
+            }
+            let mut guard = slot.borrow_mut();
+            // The window's run ended without giving the model back (it failed to start).
+            let Some(m) = guard.as_mut() else {
+                break;
+            };
+            if m.is_shut_down() {
+                break;
+            }
+            let now = Instant::now();
+            m.tick(now);
+            let mut wanted = show_requests.take();
+            for r in m.take_ui_requests() {
+                wanted = true;
+                open_settings |= r == UiRequest::OpenSettings;
+            }
+            let until = m.next_deadline().map(|d| d.saturating_duration_since(now));
+            let quitting = quit.load(Ordering::Relaxed) || m.is_shut_down();
+            match hidden_step(quitting, wanted, until) {
+                HiddenStep::Quit => {
+                    m.quit();
+                    break;
+                }
+                HiddenStep::ShowWindow => show = true,
+                HiddenStep::Wait(d) => {
+                    drop(guard);
+                    parker.park_timeout(d);
+                }
+            }
+        }
+        if let Some(mut m) = slot.borrow_mut().take() {
+            m.quit();
+        }
+        pw.release_now(RELEASE_WAIT);
+        Ok(())
+    }
+
+    /// One window run; the model goes back to `slot` when it ends.
+    fn run_window(
+        slot: &Rc<RefCell<Option<AppModel>>>,
+        ctx_slot: &Arc<Mutex<Option<egui::Context>>>,
+        quit: &Arc<AtomicBool>,
+        show_requests: &ShowRequests,
+        ask: &Rc<Cell<bool>>,
+        open_settings: bool,
+    ) {
+        let Some(model) = slot.borrow_mut().take() else {
+            return;
+        };
+        let (give_back, ctx_out) = (slot.clone(), ctx_slot.clone());
+        let (quit, show_requests, ask) = (quit.clone(), show_requests.clone(), ask.clone());
+        let mut options = super::native_options();
+        options.run_and_return = true;
+        let result = eframe::run_native(
+            "AudioCurve",
+            options,
+            Box::new(move |cc| {
+                theme::apply(&cc.egui_ctx);
+                *ctx_out.lock().unwrap_or_else(|e| e.into_inner()) = Some(cc.egui_ctx.clone());
+                let mut app = App {
+                    model: Some(model),
+                    give_back: Some(give_back),
+                    settings_open: open_settings,
+                    focus_settings: if open_settings {
+                        settings::FOCUS_FRAMES
+                    } else {
+                        0
+                    },
+                    window_visible: true,
+                    start_hidden: false,
+                    launched: Instant::now(),
+                    was_active: false,
+                    ask_launch_at_login: ask.get(),
+                    quit_signal: quit,
+                    ask_slot: ask,
+                    show_requests,
+                };
+                app.show_window(&cc.egui_ctx);
+                Ok(Box::new(app))
+            }),
+        );
+        *ctx_slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Err(e) = result {
+            eprintln!("AudioCurve: the window failed: {e}");
+        }
+    }
+
+    /// SIGTERM, SIGINT and SIGHUP set the returned flag and wake the app, which then quits
+    /// (tearing the route down and giving the default back). If it has not within
+    /// `QUIT_WATCHDOG`, or on a second signal, this thread gives the default back and ends the
+    /// process the default way.
+    fn quit_on_signals(waker: Waker, pw: Arc<Pw>) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        match Signals::new([SIGTERM, SIGINT, SIGHUP]) {
+            Ok(mut signals) => {
+                let set = flag.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("audiocurve-signals".into())
+                    .spawn(move || {
+                        for signal in signals.forever() {
+                            if set.swap(true, Ordering::Relaxed) {
+                                pw.release_now(RELEASE_WAIT);
+                                let _ = signal_hook::low_level::emulate_default_handler(signal);
+                            }
+                            waker();
+                            // The app may not get to the flag (a minimized Wayland window gets
+                            // no frames), and logout sends only one signal before SIGKILL.
+                            let pw = pw.clone();
+                            let _ = std::thread::Builder::new()
+                                .name("audiocurve-quit-watchdog".into())
+                                .spawn(move || {
+                                    std::thread::sleep(QUIT_WATCHDOG);
+                                    pw.release_now(RELEASE_WAIT);
+                                    let _ = signal_hook::low_level::emulate_default_handler(signal);
+                                });
+                        }
+                    });
+                if let Err(e) = spawned {
+                    eprintln!("AudioCurve: no signal thread: {e}");
+                }
+            }
+            Err(e) => eprintln!("AudioCurve: signals not handled: {e}"),
+        }
+        flag
+    }
+
+    /// A panic anywhere but on PipeWire's data thread (whose callbacks catch their own and go
+    /// silent) gives the user's default output back, then aborts.
+    fn install_panic_release(pw: Arc<Pw>) {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if is_data_thread() {
+                previous(info);
+                return;
+            }
+            pw.release_now(RELEASE_WAIT);
+            previous(info);
+            std::process::abort();
+        }));
+    }
+
+    /// Test mode (`AUDIOCURVE_TEST_ROUTE_THEN_WAIT`): claims the single instance, builds a route
+    /// on the current output, prints `route ready`, and waits for a quit signal; a show request
+    /// prints `show-requested`. Then it tears the route down, gives the default back and exits
+    /// with success. With the mode `hang` it never looks at the quit flag.
+    fn route_then_wait(mode: &str) -> ! {
+        let parker = Arc::new(Parker::default());
+        let waker = waker(&parker, &Arc::default());
+        let show = match claim(waker.clone()) {
+            Instance::First(s) => s,
+            Instance::Other => std::process::exit(0),
+        };
+        let (platform, pw) = match linux_platform(waker.clone(), Duration::ZERO) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("AudioCurve: {e}");
+                std::process::exit(2);
+            }
+        };
+        install_panic_release(pw.clone());
+        let quit = quit_on_signals(waker, pw.clone());
+        let audio = platform.audio;
+        let Some(output) = audio.current_output() else {
+            eprintln!("AudioCurve: no current output");
+            std::process::exit(2);
+        };
+        let engine: SharedEngine = Rc::new(RefCell::new(Arc::new(Engine::new(48_000.0, 4096))));
+        let mut builder = audio.route_builder(engine);
+        let route = match builder.build(&output.uid) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("AudioCurve: {}", e.0);
+                std::process::exit(3);
+            }
+        };
+        eprintln!("route ready");
+        // `hang`: a stuck app, which never looks at the quit flag.
+        while mode == "hang" || !quit.load(Ordering::Relaxed) {
+            if show.take() {
+                eprintln!("show-requested");
+            }
+            parker.park_timeout(Duration::from_millis(50));
+        }
+        route.tear_down();
+        drop(builder);
+        pw.release_now(RELEASE_WAIT);
+        std::process::exit(0);
     }
 }

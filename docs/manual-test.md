@@ -212,3 +212,23 @@ Known: the plugin's name in the hosts' effect lists comes from Info.plist and is
 - [ ] Both background modes: with **Process all sound in the background** on, closing the window keeps processing and removes the Dock icon; opening the app icon again shows the window. With it off, the app starts with **Bypass (A/B)** ticked, processes while it is unticked, and quits (tearing the route down) when the window closes.
 - [ ] All eight languages render: with English, Swedish, Danish, Norwegian Bokmål, Finnish, German, French and Spanish as the first language, the window, the menu, Settings and the system audio prompt are translated and nothing is cut off or shows as boxes.
 - [ ] The AUv3 still loads in a host: `pluginkit -m -i se.lindefors.audiocurve.AudioCurveAU` lists it, and SoundSource (or another host) loads the AudioCurve effect and processes sound with the same profiles.
+
+## Linux
+
+The Rust app built with `cargo build --release` in `desktop/`, on a desktop with a system tray
+(KDE, or GNOME with the AppIndicator extension). After each check, the sound plays normally,
+`wpctl status` shows your own output as the default (marked `*`), and `pw-cli ls Node` lists no
+leftover `audiocurve` node.
+
+- [ ] Processing on and off: with music playing (Firefox, a video), turn AudioCurve on and off in the window and in the tray menu; the sound keeps playing each time, and changes audibly with a strong profile.
+- [ ] The tray: the ear is filled while processing, an outline while paused, and crossed out when off; the menu works.
+- [ ] The window: it has the desktop's own frame and buttons. With **Process all sound in the background** on, closing it keeps processing; **Open AudioCurve…** in the tray menu, and starting AudioCurve again from the application menu or a terminal, both show it again, and no second AudioCurve starts.
+- [ ] Output switching: pick another output in the desktop's sound settings while music plays; the sound moves to it, with that output's profile, and AudioCurve is the default again.
+- [ ] Volume keys: the slider and the media keys change the device's volume (not the loudness going into AudioCurve), and mute mutes the device.
+- [ ] Hearing test: the tones play on the device, pulsed, starting with the right ear; cancelling puts the volume back.
+- [ ] Quit: **Quit AudioCurve** in the tray menu ends it and puts your default output back; music keeps playing.
+- [ ] A crash: `kill -9` AudioCurve while processing, then start it again; your own default output is back before anything else happens.
+- [ ] Launch at login: tick **Launch at login**, log out and in; AudioCurve starts without its window, and the ear appears within a few seconds.
+- [ ] X11: run under X11 (on GNOME without an Xorg session: `env -u WAYLAND_DISPLAY DISPLAY=:0 ./target/release/audiocurve`); the window shows, closes to the tray and comes back.
+
+Known: apps set to play to a specific device bypass AudioCurve. Checked on Ubuntu 26.04 (GNOME, Wayland and XWayland); KDE, Bluetooth headsets and a card with speakers and headphones on one device are still to check.

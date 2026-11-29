@@ -49,6 +49,13 @@ signal-hook = "0.3"
 [target.'cfg(target_os = "linux")'.dependencies]
 # winit needs at least one Linux backend; the default features are off above.
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "wayland", "x11"] }
+pipewire = "0.10"
+rtrb = "0.4"
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+signal-hook = "0.3"
+# GNOME draws no window frames on Wayland: winit draws an Adwaita-style one itself.
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-csd-adwaita"] }
 
 [build-dependencies]
 serde_json = "1"

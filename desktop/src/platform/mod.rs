@@ -1,9 +1,15 @@
 //! Everything platform-specific, behind traits. The model and UI only see these.
 
+pub mod autostart;
+pub mod events;
 pub mod fake;
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod output_identity;
 pub mod sink_policy;
+pub mod tone_guard;
 
 use std::collections::BTreeMap;
 
