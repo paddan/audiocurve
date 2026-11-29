@@ -22,7 +22,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use uuid::Uuid;
 
 use super::audio::{OUR_SINK, output_of, sink_for_uid};
-use super::journal::Journal;
+use super::journal::{Journal, NO_DEFAULT};
 use super::pw::{Graph, SinkVolume};
 use crate::engine::Engine;
 use crate::platform::PlatformEvent;
@@ -213,10 +213,12 @@ impl SinkOwner {
                 }
             }
         }
-        if journal.read().is_none()
-            && let Some(c) = graph.configured_sink.as_deref().filter(|c| *c != OUR_SINK)
-        {
-            journal.write(c);
+        if journal.read().is_none() {
+            match graph.configured_sink.as_deref() {
+                Some(OUR_SINK) => {}
+                Some(c) => journal.write(c),
+                None => journal.write(NO_DEFAULT),
+            }
         }
         self.journal = Some(journal);
         self.state.owned.store(true, Ordering::Release);
@@ -298,9 +300,14 @@ impl SinkOwner {
         if !self.gave_back && (had_sink || journaled.is_some() || stale) {
             // The user's own default when it is still there, even one that is not an output
             // (a virtual sink); otherwise the best real output.
-            let back = journaled
-                .filter(|j| j != OUR_SINK && graph.sinks.iter().any(|s| &s.name == j))
-                .or_else(|| fallback_output(OUR_SINK, None, &sinks_of(graph)));
+            let back = if journaled.as_deref() == Some(NO_DEFAULT) {
+                // The user never chose one: WirePlumber picks again, as before AudioCurve.
+                None
+            } else {
+                journaled
+                    .filter(|j| j != OUR_SINK && graph.sinks.iter().any(|s| &s.name == j))
+                    .or_else(|| fallback_output(OUR_SINK, None, &sinks_of(graph)))
+            };
             defaults.set_configured(back.as_deref());
             self.gave_back = true;
         }

@@ -4,6 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+/// Journaled when the user never chose a default (a fresh install): giving the default back
+/// then removes AudioCurve's, rather than pinning an output the user never picked.
+pub const NO_DEFAULT: &str = "-";
+
 #[derive(Clone, Debug)]
 pub struct Journal {
     path: PathBuf,

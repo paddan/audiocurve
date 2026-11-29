@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use audiocurve_app::engine::Engine;
 use audiocurve_app::platform::events::EventQueue;
 use audiocurve_app::platform::linux::audio::{LinuxAudio, OUR_SINK};
-use audiocurve_app::platform::linux::journal::Journal;
+use audiocurve_app::platform::linux::journal::{Journal, NO_DEFAULT};
 use audiocurve_app::platform::linux::pw::{Graph, Pw};
 use audiocurve_app::platform::{Audio, PlatformEvent};
 
@@ -30,19 +30,28 @@ fn wait_for(what: &str, secs: f64, mut f: impl FnMut() -> bool) {
     }
 }
 
-/// Puts the user's configured default back however the test ends.
-struct Restore(String);
+/// Puts the user's configured default back (or its absence) however the test ends.
+struct Restore(Option<String>);
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = Command::new("pw-metadata")
+        set_chosen(self.0.as_deref());
+    }
+}
+
+/// Sets `default.configured.audio.sink`, or removes it.
+fn set_chosen(sink: Option<&str>) {
+    let key = "default.configured.audio.sink";
+    let _ = match sink {
+        Some(s) => Command::new("pw-metadata")
             .args([
                 "0",
-                "default.configured.audio.sink",
-                &format!("{{\"name\":\"{}\"}}", self.0),
+                key,
+                &format!("{{\"name\":\"{s}\"}}"),
                 "Spa:String:JSON",
             ])
-            .output();
-    }
+            .output(),
+        None => Command::new("pw-metadata").args(["-d", "0", key]).output(),
+    };
 }
 
 struct Kill(Child);
@@ -59,8 +68,20 @@ struct Setup {
     events: EventQueue,
     journal: Journal,
     _dir: tempfile::TempDir,
-    original: String,
+    /// The device sink the desktop plays to at the start.
+    device: String,
+    /// The user's configured default at the start, if they ever chose one.
+    chosen: Option<String>,
     _restore: Restore,
+}
+
+impl Setup {
+    /// What the journal holds for `chosen`.
+    fn journaled(&self) -> String {
+        self.chosen
+            .clone()
+            .unwrap_or_else(|| NO_DEFAULT.to_string())
+    }
 }
 
 fn configured(pw: &Pw) -> Option<String> {
@@ -74,11 +95,19 @@ fn has_node(g: &Graph, name: &str) -> bool {
 fn setup() -> Setup {
     let events = EventQueue::new(Arc::new(|| {}));
     let pw = Arc::new(Pw::start(events.clone()).expect("pipewire"));
-    wait_for("the configured default", 2.0, || configured(&pw).is_some());
-    let original = configured(&pw).unwrap();
+    wait_for("the desktop's default", 2.0, || {
+        pw.graph().default_sink.is_some()
+    });
+    let device = pw.graph().default_sink.unwrap();
+    let chosen = configured(&pw);
     assert_ne!(
-        original, OUR_SINK,
+        device, OUR_SINK,
         "a previous run left AudioCurve as the default"
+    );
+    assert_ne!(
+        chosen.as_deref(),
+        Some(OUR_SINK),
+        "a previous run left AudioCurve chosen"
     );
     let dir = tempfile::tempdir().unwrap();
     let journal = Journal::at(dir.path().to_path_buf());
@@ -89,8 +118,9 @@ fn setup() -> Setup {
         events,
         journal,
         _dir: dir,
-        _restore: Restore(original.clone()),
-        original,
+        _restore: Restore(chosen.clone()),
+        device,
+        chosen,
     }
 }
 
@@ -114,13 +144,13 @@ fn building_a_route_makes_audiocurve_the_default_and_tearing_down_keeps_it() {
         configured(&s.pw).as_deref() == Some(OUR_SINK)
     });
     wait_for("audiocurve-out", 2.0, || {
-        s.audio.out_target().as_deref() == Some(s.original.as_str())
+        s.audio.out_target().as_deref() == Some(s.device.as_str())
     });
     // WirePlumber followed: the desktop's streams now play to AudioCurve.
     wait_for("audiocurve as the desktop's default", 2.0, || {
         s.pw.graph().default_sink.as_deref() == Some(OUR_SINK)
     });
-    assert_eq!(s.journal.read().as_deref(), Some(s.original.as_str()));
+    assert_eq!(s.journal.read(), Some(s.journaled()));
     route.tear_down();
     wait_for("audiocurve-out to go", 2.0, || {
         s.audio.out_target().is_none()
@@ -143,12 +173,12 @@ fn releasing_restores_the_users_default_and_clears_the_journal() {
     route.tear_down();
     drop(builder);
     wait_for("the original default", 2.0, || {
-        configured(&s.pw).as_deref() == Some(s.original.as_str())
+        configured(&s.pw) == s.chosen
     });
     // The sink outlives the switch, so the desktop's streams move to the device before it goes:
     // a player whose output vanishes under it may pause (Firefox does).
     wait_for("the desktop's default on the device", 2.0, || {
-        s.pw.graph().default_sink.as_deref() == Some(s.original.as_str())
+        s.pw.graph().default_sink.as_deref() == Some(s.device.as_str())
     });
     assert!(
         has_node(&s.pw.graph(), OUR_SINK),
@@ -190,7 +220,7 @@ fn a_stale_default_from_a_killed_run_is_restored_at_start() {
     wait_for("audiocurve as the default", 2.0, || {
         configured(&s.pw).as_deref() == Some(OUR_SINK)
     });
-    s.journal.write(&s.original);
+    s.journal.write(&s.journaled());
     drop(stale); // kill -9 equivalent: the process is gone without cleaning up.
     wait_for("the stale sink to go", 2.0, || {
         !has_node(&s.pw.graph(), OUR_SINK)
@@ -203,7 +233,7 @@ fn a_stale_default_from_a_killed_run_is_restored_at_start() {
 
     let _fresh = LinuxAudio::with_journal(s.pw.clone(), s.events.clone(), s.journal.clone());
     wait_for("the restored default", 1.0, || {
-        configured(&s.pw).as_deref() == Some(s.original.as_str())
+        configured(&s.pw) == s.chosen
     });
     assert_eq!(s.journal.read(), None);
 }
@@ -424,4 +454,31 @@ fn quitting_twice_over_keeps_the_users_own_default() {
         Some("ac-mine"),
         "the user's default was replaced"
     );
+}
+
+#[test]
+fn with_no_chosen_default_releasing_leaves_none_chosen() {
+    if !hw() {
+        return;
+    }
+    // A fresh install has no `default.configured.audio.sink`: AudioCurve must not leave one
+    // behind (pinning the desktop to an output the user never picked), but remove its own.
+    let mut s = setup();
+    set_chosen(None);
+    wait_for("no chosen default", 2.0, || configured(&s.pw).is_none());
+    s.chosen = None;
+    let mut builder = s.audio.route_builder(engine());
+    let route = builder.build(&current_uid(&s)).expect("route");
+    wait_for("audiocurve as the default", 2.0, || {
+        configured(&s.pw).as_deref() == Some(OUR_SINK)
+    });
+    assert_eq!(s.journal.read().as_deref(), Some(NO_DEFAULT));
+    route.tear_down();
+    drop(builder);
+    wait_for("no chosen default again", 2.0, || {
+        configured(&s.pw).is_none()
+    });
+    wait_for("the desktop's default on the device", 2.0, || {
+        s.pw.graph().default_sink.as_deref() == Some(s.device.as_str())
+    });
 }

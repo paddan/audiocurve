@@ -38,7 +38,8 @@ fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
 /// Puts the configured default back and stops the child however the test ends.
 struct Guard {
     child: Option<Child>,
-    original: String,
+    /// The user's configured default at the start, if they ever chose one.
+    original: Option<String>,
 }
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -46,14 +47,18 @@ impl Drop for Guard {
             let _ = c.kill();
             let _ = c.wait();
         }
-        let _ = Command::new("pw-metadata")
-            .args([
-                "0",
-                "default.configured.audio.sink",
-                &format!("{{\"name\":\"{}\"}}", self.original),
-                "Spa:String:JSON",
-            ])
-            .output();
+        let key = "default.configured.audio.sink";
+        let _ = match &self.original {
+            Some(o) => Command::new("pw-metadata")
+                .args([
+                    "0",
+                    key,
+                    &format!("{{\"name\":\"{o}\"}}"),
+                    "Spa:String:JSON",
+                ])
+                .output(),
+            None => Command::new("pw-metadata").args(["-d", "0", key]).output(),
+        };
     }
 }
 
@@ -63,9 +68,10 @@ fn start_test_mode() -> (Guard, mpsc::Receiver<String>) {
 }
 
 fn start_mode(mode: &str) -> (Guard, mpsc::Receiver<String>) {
-    let original = configured().expect("a configured default");
+    let original = configured();
     assert_ne!(
-        original, "audiocurve",
+        original.as_deref(),
+        Some("audiocurve"),
         "a previous run left AudioCurve as the default"
     );
     let mut child = Command::new(BIN)
@@ -125,7 +131,7 @@ fn sigterm_restores_the_default_before_exit() {
     assert!(status.success(), "{status}");
     assert_eq!(
         configured(),
-        Some(g.original.clone()),
+        g.original.clone(),
         "the default was not restored before exit"
     );
 }
@@ -198,7 +204,7 @@ fn one_sigterm_restores_the_default_even_when_the_app_does_not_answer() {
     g.child = None;
     assert_eq!(
         configured(),
-        Some(g.original.clone()),
+        g.original.clone(),
         "the default was not restored"
     );
 }

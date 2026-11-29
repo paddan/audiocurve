@@ -124,8 +124,9 @@ pub enum Cmd {
     },
     /// Gives the user's default back and destroys both streams.
     ReleaseSink,
-    /// Writes `default.configured.audio.sink` (a stale default repaired at start).
-    SetConfigured(String),
+    /// Writes `default.configured.audio.sink`, or removes it (a stale default repaired at
+    /// start).
+    SetConfigured(Option<String>),
     /// Writes a device route's volume (linear 0…1 per channel) and, if given, its mute.
     SetRouteVolume {
         device_id: u32,
@@ -309,7 +310,7 @@ impl Shared {
             } => owner.connect(route_id, uid, target, engine),
             Cmd::Disconnect { route_id } => owner.disconnect(route_id),
             Cmd::ReleaseSink => owner.release(&graph, self),
-            Cmd::SetConfigured(sink) => self.set_configured(Some(&sink)),
+            Cmd::SetConfigured(sink) => self.set_configured(sink.as_deref()),
             Cmd::SetRouteVolume {
                 device_id,
                 route_index,

@@ -6,7 +6,7 @@ use audiocurve_core::outputs::OutputDevice;
 use audiocurve_core::route::RouteBuilder;
 use audiocurve_core::store::natural_cmp;
 
-use super::journal::Journal;
+use super::journal::{Journal, NO_DEFAULT};
 use super::pw::{Cmd, Graph, Pw, SinkNode};
 use super::route::LinuxRouteBuilder;
 use crate::engine::SharedEngine;
@@ -66,7 +66,7 @@ pub fn restore_stale_default(pw: &Pw, journal: &Journal) {
     let configured = pw.graph().configured_sink;
     let journaled = journal.read();
     if let Some(back) = startup_restore(configured.as_deref(), OUR_SINK, journaled.as_deref()) {
-        pw.send(Cmd::SetConfigured(back));
+        pw.send(Cmd::SetConfigured((back != NO_DEFAULT).then_some(back)));
     }
     // Either repaired now, or the user's default was never AudioCurve's: the journal is stale.
     journal.clear();
