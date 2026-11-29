@@ -23,9 +23,19 @@ pub fn output_of(graph: &Graph, sink: &SinkNode) -> Option<OutputDevice> {
     if sink.name == OUR_SINK {
         return None;
     }
-    // A sink without a device (a loopback, another app's effects) is not an output: it may
-    // play to the default, which is AudioCurve's own sink, and loop AudioCurve into itself.
-    let device = sink.device_id.and_then(|id| graph.devices.get(&id))?;
+    // A sink without a device is an output only when it plays over the network (an AirPlay
+    // speaker). Others (a loopback, a null sink for another app's effects) may play to the
+    // default, which is AudioCurve's own sink, and loop AudioCurve into itself.
+    let Some(device) = sink.device_id.and_then(|id| graph.devices.get(&id)) else {
+        return sink.network.then(|| OutputDevice {
+            uid: format!("net:{}", sink.name),
+            name: if sink.description.is_empty() {
+                sink.name.clone()
+            } else {
+                sink.description.clone()
+            },
+        });
+    };
     let dev = DeviceRef {
         name: &device.name,
         description: &device.description,

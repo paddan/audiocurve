@@ -69,6 +69,8 @@ pub struct SinkNode {
     pub rate: Option<u32>,
     /// `api.bluez5.codec` of a Bluetooth sink, such as `sbc` or `msbc`.
     pub bluez_codec: Option<String>,
+    /// `node.network`: it plays over the network (AirPlay, RTP), not to a local device.
+    pub network: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -596,6 +598,7 @@ fn node_listener(node: &Node, id: u32, shared: Weak<Shared>) -> NodeListener {
                             .unwrap_or(0),
                         rate: get("audio.rate").and_then(|v| v.parse().ok()),
                         bluez_codec: get("api.bluez5.codec"),
+                        network: get("node.network").as_deref() == Some("true"),
                     };
                     shared.update(|g| match g.sinks.iter_mut().find(|s| s.id == id) {
                         Some(s) => *s = sink,
