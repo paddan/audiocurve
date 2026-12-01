@@ -58,6 +58,21 @@ impl Params {
             active: 1.0,
         }
     }
+
+    /// Whether the kernel accepts this block. Every value must be finite and every compression
+    /// ratio positive; the one exception is a NaN `speech_weight`, which documents "Speech".
+    /// An invalid block is rejected whole, so the last valid settings stay in force.
+    pub fn is_valid(&self) -> bool {
+        let bands = [&self.left, &self.right, &self.music_left, &self.music_right];
+        let fittings_ok = bands.iter().flat_map(|b| b.iter()).all(|f| {
+            f.gain_soft_db.is_finite() && f.gain_loud_db.is_finite()
+                && f.compression_ratio.is_finite() && f.compression_ratio > 0.0
+        });
+        let values = [self.mpo_dbfs, self.output_gain_db, self.limiter_enabled, self.input_gain_db,
+                      self.auto_mode, self.active];
+        fittings_ok && values.iter().all(|v| v.is_finite())
+            && (self.speech_weight.is_finite() || self.speech_weight.is_nan())
+    }
 }
 
 #[repr(C)]

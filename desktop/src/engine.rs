@@ -39,7 +39,7 @@ impl Engine {
         self.sample_rate
     }
 
-    /// The params of the last `set_params`, or unity before the first.
+    /// The params of the last accepted `set_params`, or unity before the first.
     pub fn last_params(&self) -> Params {
         *self.last_params.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -52,8 +52,10 @@ impl Engine {
     pub fn set_params(&self, p: &Params) {
         // Holding the lock also keeps the kernel's params single-writer.
         let mut last = self.last_params.lock().unwrap_or_else(|e| e.into_inner());
-        *last = *p;
-        self.handle.set_params(p);
+        // The kernel ignores an invalid block; keep only what it accepted.
+        if self.handle.set_params(p) {
+            *last = *p;
+        }
     }
 
     pub fn meters(&self) -> Meters {

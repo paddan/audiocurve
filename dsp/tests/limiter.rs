@@ -206,3 +206,22 @@ fn latency_matches_delay() {
     }
 }
 
+
+/// Lowering the ceiling takes effect with the lookahead: the gain ramps down ahead of the new
+/// ceiling, so the hard clamp never flattens the samples already in the delay line.
+#[test]
+fn lowered_ceiling_does_not_hard_clip_samples_in_flight() {
+    let x = sine(1000.0, -3.0, 1.0, FS);
+    let (mut l, mut r) = (x.clone(), x.clone());
+    let mut lim = Limiter::new(FS, 512);
+    let (a, b) = l.split_at_mut(24000);
+    let (c, d) = r.split_at_mut(24000);
+    lim.process(a, c, -1.0);
+    lim.process(b, d, -20.0);
+    let ceil = 10f32.powf(-20.0 / 20.0);
+    let lat = lim.latency_frames();
+    assert!(b[lat..].iter().all(|v| v.abs() <= ceil), "over the new ceiling");
+    // A sample exactly on the new clamp level means the clamp, not the gain, limited it.
+    let clamped = b.iter().filter(|v| v.abs() == ceil).count();
+    assert_eq!(clamped, 0, "{clamped} samples hard-clamped");
+}

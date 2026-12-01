@@ -574,3 +574,211 @@ fn mode_switch_is_click_free() {
     let around = steps(&l[half - 2048..half + 20_000]);
     assert!(around <= 2.0 * steady, "step {around} > 2 x steady {steady}");
 }
+
+/// Renders `x` on both channels with `p`, switches `active` to `to_active` after `switch_at`
+/// frames and returns the output from the switch on (left, right).
+fn render_switch(mut p: Params, x: &[f32], switch_at: usize, to_active: bool) -> (Handle, Vec<f32>, Vec<f32>) {
+    let h = *Handle::new(FS, 512).unwrap();
+    p.active = if to_active { 0.0 } else { 1.0 };
+    h.set_params(&p);
+    run_on(&h, &x[..switch_at], &x[..switch_at], 512);
+    p.active = if to_active { 1.0 } else { 0.0 };
+    h.set_params(&p);
+    let (l, r) = run_on(&h, &x[switch_at..], &x[switch_at..], 512);
+    (h, l, r)
+}
+
+#[test]
+fn ceiling_holds_through_the_fade_to_inactive() {
+    let mut p = Params::unity();
+    p.mpo_dbfs = -20.0;
+    let x = sine(1000.0, -1.0, 2.5, FS);
+    let (h, l, r) = render_switch(p, &x, 24000, false);
+    let c = 10f32.powf(-20.0 / 20.0);
+    // Every sample mixed during the 50 ms fade leaves the limiter within the ceiling.
+    let end = (0.050 * FS) as usize + h.latency_frames() as usize;
+    assert!(max_abs(&l[..end]) <= c && max_abs(&r[..end]) <= c,
+            "fade peak {:.2} dBFS", 20.0 * max_abs(&l[..end]).max(max_abs(&r[..end])).log10());
+    // Once the fade is over the protection is released: the output is the delayed input again.
+    let lat = h.latency_frames() as usize;
+    let tail = l.len() - (0.2 * FS) as usize;
+    for i in tail..l.len() {
+        let want = x[24000 + i - lat];
+        assert!((l[i] - want).abs() < 1e-4 && (r[i] - want).abs() < 1e-4, "sample {i}: {} vs {want}", l[i]);
+    }
+}
+
+#[test]
+fn ceiling_holds_through_the_fade_to_active() {
+    let mut p = Params::unity();
+    p.mpo_dbfs = -20.0;
+    let x = sine(1000.0, -1.0, 1.0, FS);
+    let (h, l, r) = render_switch(p, &x, 24000, true);
+    let c = 10f32.powf(-20.0 / 20.0);
+    // Samples still in the delay line at the switch were unprotected input; everything after is not.
+    let lat = h.latency_frames() as usize;
+    assert!(max_abs(&l[lat..]) <= c && max_abs(&r[lat..]) <= c,
+            "peak after switch {:.2} dBFS", 20.0 * max_abs(&l[lat..]).max(max_abs(&r[lat..])).log10());
+}
+
+/// Parameter blocks that must be rejected whole: each breaks a safety-relevant value.
+fn invalid_blocks(valid: &Params) -> Vec<(&'static str, Params)> {
+    let mut out = Vec::new();
+    let mut add = |name, f: &dyn Fn(&mut Params)| {
+        let mut p = *valid;
+        f(&mut p);
+        out.push((name, p));
+    };
+    add("limiter NaN", &|p| p.limiter_enabled = f64::NAN);
+    add("active NaN", &|p| p.active = f64::NAN);
+    add("auto NaN", &|p| p.auto_mode = f64::NAN);
+    add("mpo NaN", &|p| p.mpo_dbfs = f64::NAN);
+    add("mpo +inf", &|p| p.mpo_dbfs = f64::INFINITY);
+    add("mpo -inf", &|p| p.mpo_dbfs = f64::NEG_INFINITY);
+    add("output +inf", &|p| p.output_gain_db = f64::INFINITY);
+    add("output NaN", &|p| p.output_gain_db = f64::NAN);
+    add("input +inf", &|p| p.input_gain_db = f64::INFINITY);
+    add("speech weight +inf", &|p| p.speech_weight = f64::INFINITY);
+    add("ratio 0", &|p| p.left[3].compression_ratio = 0.0);
+    add("ratio -2", &|p| p.music_right[0].compression_ratio = -2.0);
+    add("ratio NaN", &|p| p.right[5].compression_ratio = f64::NAN);
+    add("soft gain inf", &|p| p.music_left[7].gain_soft_db = f64::INFINITY);
+    add("loud gain NaN", &|p| p.right[11].gain_loud_db = f64::NAN);
+    out
+}
+
+fn protected_params() -> Params {
+    let mut p = Params::unity();
+    p.mpo_dbfs = -20.0;
+    p.left = [fit(20.0, 10.0, 2.0); 12];
+    p.right = p.left;
+    p.music_left = p.left;
+    p.music_right = p.left;
+    p
+}
+
+#[test]
+fn an_invalid_block_keeps_the_last_valid_settings() {
+    let valid = protected_params();
+    let x = sine(1000.0, -1.0, 1.0, FS);
+    let (ref_l, ref_r) = run(&valid, &x, &x, 512);
+    for (name, bad) in invalid_blocks(&valid) {
+        assert!(!bad.is_valid(), "{name} counts as valid");
+        let h = Handle::new(FS, 512).unwrap();
+        h.set_params(&valid);
+        let (mut l, mut r) = run_on(&h, &x[..24064], &x[..24064], 512);
+        h.set_params(&bad);
+        let (l2, r2) = run_on(&h, &x[24064..], &x[24064..], 512);
+        l.extend(l2);
+        r.extend(r2);
+        assert!(l == ref_l && r == ref_r, "{name}: output differs from the last valid settings");
+    }
+}
+
+#[test]
+fn a_documented_nan_speech_weight_is_still_valid() {
+    let mut p = protected_params();
+    p.speech_weight = f64::NAN;
+    assert!(p.is_valid());
+}
+
+#[test]
+fn an_invalid_first_block_keeps_the_defaults() {
+    let x = sine(1000.0, -1.0, 0.5, FS);
+    let (ref_l, _) = run(&Params::unity(), &x, &x, 512);
+    let mut bad = Params::unity();
+    bad.limiter_enabled = f64::NAN;
+    let (l, _) = run(&bad, &x, &x, 512);
+    assert!(l == ref_l, "an invalid first block replaced the defaults");
+}
+
+#[test]
+fn bypass_impulse_arrives_after_the_reported_latency() {
+    for fs in [44100.0, 48000.0, 96000.0] {
+        let mut p = Params::unity();
+        p.left = [fit(20.0, 20.0, 1.0); 12];
+        p.right = p.left;
+        let h = Handle::new(fs, 512).unwrap();
+        h.set_params(&p);
+        h.set_bypass(true);
+        let n = (0.2 * fs) as usize;
+        let (mut l, mut r) = (vec![0.0f32; n], vec![0.0f32; n]);
+        l[100] = 0.5;
+        r[300] = -0.25;
+        let (yl, yr) = run_on(&h, &l, &r, 512);
+        let lat = h.latency_frames() as usize;
+        for i in 0..n {
+            let (wl, wr) = (if i == 100 + lat { 0.5 } else { 0.0 }, if i == 300 + lat { -0.25 } else { 0.0 });
+            assert!(yl[i] == wl && yr[i] == wr, "{fs} Hz, sample {i}: {} {}", yl[i], yr[i]);
+        }
+    }
+}
+
+#[test]
+fn bypass_toggles_glide_without_gaps_or_jumps() {
+    let h = Handle::new(FS, 512).unwrap();
+    h.set_params(&Params::unity());
+    let x = sine(200.0, -20.0, 1.0, FS);
+    let (mut l, mut r) = (x.clone(), x.clone());
+    for (k, (a, b)) in l.chunks_mut(512).zip(r.chunks_mut(512)).enumerate() {
+        h.set_bypass(k / 4 % 2 == 1);
+        unsafe { h.process(a, b) };
+    }
+    let lat = h.latency_frames() as usize;
+    let max_step = l[lat..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    let sine_step = 2.0 * std::f32::consts::PI * 200.0 / FS as f32 * 10f32.powf(-20.0 / 20.0);
+    assert!(max_step < 1.2 * sine_step, "step {max_step} vs {sine_step}");
+    assert!(l[lat..].chunks(512).all(|c| c.iter().any(|v| *v != 0.0)), "an empty block");
+}
+
+/// Auto mode with clearly different speech and music fittings, over a signal whose
+/// classification moves (music, then speech).
+fn auto_render(blocks: &[usize]) -> (Vec<f32>, Vec<f32>) {
+    let mut p = Params::unity();
+    p.auto_mode = 1.0;
+    p.left = [fit(30.0, 10.0, 3.0); 12];
+    p.right = p.left;
+    p.music_left = [fit(5.0, 5.0, 1.0); 12];
+    p.music_right = p.music_left;
+    let mut x = musiclike(5.0, FS);
+    x.extend(speechlike(5.0, FS));
+    let y: Vec<f32> = x.iter().map(|v| 0.7 * v).collect();
+    let h = Handle::new(FS, 512).unwrap();
+    h.set_params(&p);
+    let (mut l, mut r) = (x, y);
+    let (mut pos, mut k) = (0, 0);
+    while pos < l.len() {
+        let end = (pos + blocks[k % blocks.len()]).min(l.len());
+        unsafe { h.process(&mut l[pos..end], &mut r[pos..end]) };
+        pos = end;
+        k += 1;
+    }
+    (l, r)
+}
+
+#[test]
+fn auto_mode_output_does_not_depend_on_the_block_size() {
+    let (rl, rr) = auto_render(&[512]);
+    for blocks in [&[480][..], &[37, 511, 1, 1000, 129, 64][..]] {
+        let (l, r) = auto_render(blocks);
+        let first = (0..l.len()).find(|&i| l[i] != rl[i] || r[i] != rr[i]);
+        assert!(first.is_none(), "blocks {blocks:?}: first difference at sample {}", first.unwrap());
+    }
+}
+
+#[test]
+fn silence_after_a_tone_never_outputs_subnormal_samples() {
+    let mut p = Params::unity();
+    p.left = [fit(30.0, 10.0, 3.0); 12];
+    p.right = p.left;
+    p.music_left = p.left;
+    p.music_right = p.left;
+    let mut x = sine(200.0, -6.0, 1.0, FS);
+    x.extend(vec![0.0; (3.0 * FS) as usize]);
+    let (l, r) = run(&p, &x, &x, 512);
+    let sub = l.iter().chain(&r).filter(|v| v.is_subnormal()).count();
+    assert_eq!(sub, 0, "{sub} subnormal output samples");
+    let tail = &l[l.len() - 4800..];
+    assert!(tail.iter().all(|&v| v == 0.0), "silence is not exactly zero: max {:e}, nonzero {}",
+            tail.iter().fold(0f32, |m, v| m.max(v.abs())), tail.iter().filter(|v| **v != 0.0).count());
+}

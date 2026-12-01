@@ -2,7 +2,7 @@
 //!
 //! Speech has deep dips between syllables, words and phrases; music (even with drums) rarely
 //! drops far below its recent loud level. Every 100 ms the classifier looks at the last 4 s of
-//! 10 ms frame levels and measures the share of frames more than `DIP_DB` below the window's
+//! 10 ms frame levels (mean power of both channels) and measures the share of frames more than `DIP_DB` below the window's
 //! 90th-percentile level. That share is smoothed (tau 3 s), decided with hysteresis, and the
 //! result glides (tau 1.5 s) so the compressor time constants never jump.
 //! Silence (window below `SILENCE_DBFS`) freezes the decision, and after a long digital
@@ -80,6 +80,12 @@ impl Classifier {
         self.speech
     }
 
+    /// Samples left until the current 10 ms analysis frame is complete (>= 1). `speech()`
+    /// changes only when a frame completes, so it is constant over that many samples.
+    pub fn frames_to_boundary(&self) -> usize {
+        self.frame_len - self.n
+    }
+
     /// Smoothed raw score before hysteresis (diagnostics).
     pub fn score(&self) -> f32 {
         self.score
@@ -87,8 +93,9 @@ impl Classifier {
 
     pub fn process(&mut self, l: &[f32], r: &[f32]) {
         for (a, b) in l.iter().zip(r) {
-            let m = 0.5 * (*a as f64 + *b as f64);
-            self.acc += m * m;
+            // Mean power of the two channels: a channel in opposite polarity must not cancel.
+            let (a, b) = (*a as f64, *b as f64);
+            self.acc += 0.5 * (a * a + b * b);
             self.n += 1;
             if self.n == self.frame_len {
                 let db = (10.0 * (2.0 * self.acc / self.n as f64 + 1e-20).log10()) as f32;
