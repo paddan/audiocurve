@@ -42,9 +42,22 @@ public enum FittingRule {
         return last.thresholdDBHL
     }
 
-    /// Per-band fitting for one ear. `strength` and `tone` are clamped to 0...1; NaN counts as 0.
+    /// The bands "Soften S" works on, where the energy of /s/ lies.
+    public static func isSBand(_ f: Double) -> Bool { f >= 4000 }
+
+    /// How much earlier than prescribed a speech band reaches its loud gain, 0...1: "Soften S"
+    /// (0...1) in the S bands plus the profile's own adjustment (percent) for the band.
+    private static func extraCompression(_ p: HearingProfile, _ ear: Ear, _ band: Int, _ softenS: Double) -> Double {
+        let base = isSBand(Bands.centers[band]) ? clampStrength(softenS) : 0
+        let c = p.compression(ear)
+        return clampStrength(base + (band < c.count ? c[band] : 0) / 100)
+    }
+
+    /// Per-band fitting for one ear. `strength`, `tone` and `softenS` are clamped to 0...1; NaN counts as 0.
+    /// Soft and loud sounds keep their prescribed gains; extra compression only moves the level
+    /// where the loud gain is reached down from 0 dBFS, to -40 dBFS at the most. Speech only.
     public static func bands(for p: HearingProfile, ear: Ear, strength: Double, tone: Double = 0,
-                             prescription: Prescription) -> [BandFitting] {
+                             softenS: Double = 0, prescription: Prescription) -> [BandFitting] {
         let s = clampStrength(strength)
         let tn = clampStrength(tone)
         let audiogram = p.audiogram(ear)
@@ -84,14 +97,17 @@ public enum FittingRule {
             let t = i < trim.count ? trim[i] : 0
             let gSoft = (toneSoft + t) * s
             let gLoud = (toneLoud + t) * s
+            let extra = prescription == .speech ? extraCompression(p, ear, i, softenS) : 0
             return BandFitting(gainSoftDB: gSoft, gainLoudDB: gLoud,
-                               compressionRatio: ratio(soft: gSoft, loud: gLoud, max: maxRatio))
+                               compressionRatio: ratio(soft: gSoft, loud: gLoud, extra: extra, max: maxRatio))
         }
     }
 
-    /// Compression ratio from the soft-to-loud gain difference over a 60 dB input range.
-    private static func ratio(soft: Double, loud: Double, max maxRatio: Double) -> Double {
-        let den = 60 - (soft - loud)
+    /// Compression ratio from the soft-to-loud gain difference over a 60 dB input range, which
+    /// `extra` (0...1) shrinks to as little as 20 dB. The limit grows with it, from `max` to 10.
+    private static func ratio(soft: Double, loud: Double, extra: Double, max limit: Double) -> Double {
+        let maxRatio = limit + (10 - limit) * extra
+        let den = 60 - (soft - loud) * (1 + 2 * extra)
         return den <= 0 ? maxRatio : min(max(60 / den, 1), maxRatio)
     }
 
@@ -114,14 +130,15 @@ public enum FittingRule {
         } else if l <= -60 {
             return b.gainSoftDB
         } else {
-            return b.gainSoftDB + (l + 60) * (1 / b.compressionRatio - 1)
+            return max(b.gainSoftDB + (l + 60) * (1 / b.compressionRatio - 1), min(b.gainLoudDB, b.gainSoftDB))
         }
     }
 
     /// Builds the C parameter block. A nil profile yields unity fitting on all bands.
     /// `compression: false` gives every band a fixed gain (its loud-level gain, ratio 1:1);
     /// `limiter: false` turns off the band budget and the lookahead limiter in the kernel.
-    public static func params(profile: HearingProfile?, strength: Double, tone: Double = 0, mpoDBFS: Double,
+    public static func params(profile: HearingProfile?, strength: Double, tone: Double = 0, softenS: Double = 0,
+                              mpoDBFS: Double,
                               outputGainDB: Double, mode: CompressionMode,
                               compression: Bool = true, limiter: Bool = true,
                               inputGainDB: Double = 0, active: Bool = true) -> ac_params {
@@ -132,7 +149,7 @@ public enum FittingRule {
             compression ? b : b.map { BandFitting(gainSoftDB: $0.gainLoudDB, gainLoudDB: $0.gainLoudDB, compressionRatio: 1) }
         }
         func set(_ ear: Ear, _ rx: Prescription) -> [BandFitting] {
-            linear(profile.map { bands(for: $0, ear: ear, strength: s, tone: tone, prescription: rx) }
+            linear(profile.map { bands(for: $0, ear: ear, strength: s, tone: tone, softenS: softenS, prescription: rx) }
                    ?? Array(repeating: unity, count: Bands.count))
         }
         func fill(_ set: UnsafeMutableRawBufferPointer, _ b: [BandFitting]) {

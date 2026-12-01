@@ -116,6 +116,14 @@ public enum AudiogramEditing {
         p.setTrim(t, for: ear)
     }
 
+    /// Sets the band's compression adjustment (percent), clamped to ±100; NaN is ignored.
+    public static func setCompression(_ p: inout HearingProfile, ear: Ear, band: Int, percent: Double) {
+        var c = p.compression(ear)
+        guard c.indices.contains(band), !percent.isNaN else { return }
+        c[band] = min(100, max(-100, percent))
+        p.setCompression(c, for: ear)
+    }
+
     /// Sets the band's trim back to 0 dB.
     public static func resetTrim(_ p: inout HearingProfile, ear: Ear, band: Int) {
         var t = p.trim(ear)
