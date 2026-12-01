@@ -53,6 +53,10 @@ UI names below are the English ones; in other languages, use the matching transl
 - [ ] Gain view: on each band's gain bar a solid tick marks the soft gain of the speech prescription and a dotted tick the music prescription (the legend below the chart shows both, and the dashed marker is still the loud gain). The two differ (speech higher in the mid and treble), and both move with Strength and the per-band trim.
 - [ ] **Tone** slider works in Speech, Music and Auto: it changes the sound in each mode, and it is back to neutral at Clear.
 
+- [ ] **Soften S** from 0 to 100 % in Speech: S sounds get softer while t, k and f stay clear, and the dots in the Gain view move down from 4 kHz up. In Music nothing changes.
+- [ ] Gain view: click a bar and move **Compression**: the bar's dot moves, down to the dashed marker at the most, and a negative value takes back Soften S in that band. With **Both** shown both ears follow. A double click sets it back to 0. It survives a restart and follows the profile; Soften S follows the output.
+- [ ] The same in the Audio Unit.
+
 ## Safety (limiter)
 
 - [ ] Input level −10 dB: the In meter drops 10 dB and Out drops less than 10 dB (the compression works less).
