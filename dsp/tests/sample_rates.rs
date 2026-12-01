@@ -121,7 +121,7 @@ fn ceiling_holds_through_both_fades_at_every_rate() {
 #[test]
 fn distortion_and_noise_stay_low_at_every_rate() {
     for fs in RATES {
-        for (name, b) in [("unity", fit(0.0, 0.0, 1.0)), ("mild", fit(20.0, 10.0, 2.0))] {
+        for (name, b) in [("unity", fit(0.0, 0.0, 1.0)), ("mild", fit(20.0, -10.0, 2.0))] {
             let p = with_fitting(b);
             let line = |f: f64, level: f64| {
                 // A whole number of cycles over 1 s, measured after 0.5 s of settling.

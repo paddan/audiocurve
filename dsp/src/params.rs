@@ -90,13 +90,16 @@ pub struct Meters {
 
 /// Static gain curve (dB) for an input level in dBFS.
 /// Below -75: expansion 1:2; -75..-60: constant `gain_soft_db`;
-/// above -60: `gain_soft_db + (L + 60) * (1/CR - 1)`.
+/// above -60: `gain_soft_db + (L + 60) * (1/CR - 1)`, but never below `gain_loud_db` (when that
+/// is the lower one). With the prescribed ratio the loud gain is reached at 0 dBFS; a higher
+/// ratio only reaches it earlier.
 pub fn gain_db(b: &BandFitting, level_dbfs: f64) -> f64 {
     if level_dbfs < -75.0 {
         b.gain_soft_db - (-75.0 - level_dbfs)
     } else if level_dbfs <= -60.0 {
         b.gain_soft_db
     } else {
-        b.gain_soft_db + (level_dbfs + 60.0) * (1.0 / b.compression_ratio - 1.0)
+        let g = b.gain_soft_db + (level_dbfs + 60.0) * (1.0 / b.compression_ratio - 1.0);
+        g.max(b.gain_loud_db.min(b.gain_soft_db))
     }
 }
