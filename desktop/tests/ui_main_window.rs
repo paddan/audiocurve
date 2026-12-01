@@ -5,13 +5,15 @@ use std::time::{Duration, Instant};
 
 use audiocurve_app::i18n::{self, Lang, tr};
 use audiocurve_app::model::app::{AppModel, Launch};
-use audiocurve_app::model::editor::Pane;
+use audiocurve_app::model::editor::{Pane, TrimSelection};
 use audiocurve_app::model::status::status_text;
 use audiocurve_app::platform::PlatformEvent;
 use audiocurve_app::platform::fake::{FakeControl, fake};
 use audiocurve_app::ui::{main_window, theme};
+use audiocurve_core::profile::Ear;
 use audiocurve_core::route::{RouteFailure, RouteTarget};
 use audiocurve_core::store::ProfileStore;
+use egui::accesskit::Role;
 use egui::{Modifiers, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -271,7 +273,7 @@ fn harness_sized(m: AppModel, size: Vec2) -> Harness<'static, AppModel> {
 }
 
 /// Swift's minimum window size (`HostView`); `main` uses it too.
-const MIN_SIZE: Vec2 = Vec2::new(720.0, 700.0);
+const MIN_SIZE: Vec2 = Vec2::new(720.0, 750.0);
 
 #[test]
 fn minimum_size_main_window_keeps_controls_visible_and_beside_the_plot() {
@@ -347,8 +349,29 @@ fn minimum_size_main_window_keeps_controls_visible_and_beside_the_plot() {
 }
 
 #[test]
-fn minimum_window_size_is_swifts() {
-    assert_eq!(main_window::MIN_WINDOW_SIZE, [720.0, 700.0]);
+fn minimum_window_size() {
+    assert_eq!(main_window::MIN_WINDOW_SIZE, [720.0, 750.0]);
+}
+
+#[test]
+fn the_gain_pane_offers_compression_for_the_selected_band() {
+    let (_f, mut m) = model(Lang::En);
+    m.editor.pane = Pane::Gain;
+    let mut h = harness(m, egui::Theme::Dark);
+    h.run();
+    h.get_by_label("Click a band to adjust its compression");
+    assert!(h.query_by_label("Compression, 6 kHz").is_none());
+    h.state_mut().editor.trim_selection = Some(TrimSelection {
+        ear: Ear::Left,
+        band: 9,
+    });
+    h.run();
+    h.get_by_role_and_label(Role::Slider, "Compression, 6 kHz");
+    h.get_by_role_and_label(Role::Slider, "Soften S");
+    // Not on the other panes.
+    h.state_mut().editor.pane = Pane::Audiogram;
+    h.run();
+    assert!(h.query_by_label("Compression, 6 kHz").is_none());
 }
 
 #[test]

@@ -20,11 +20,13 @@ use crate::ui::spectrum::SpectrumEars;
 use crate::ui::widgets::{paint_card, secondary, segmented};
 use crate::ui::{audiogram, controls, gain, hearing_test, profile_menu, spectrum, theme};
 
-/// The smallest inner size of the main window (Swift `HostView`); everything fits at it.
-pub const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 700.0];
+/// The smallest inner size of the main window; everything fits at it.
+pub const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 750.0];
 /// Space between the plot column and the controls panel.
 const COLUMN_GAP: f32 = 16.0;
 const LEGEND_HEIGHT: f32 = 26.0;
+/// The band compression row under the gain chart's legend.
+const COMPRESSION_HEIGHT: f32 = 42.0;
 const PANE_PICKER_WIDTH: f32 = 280.0;
 
 pub fn show(ui: &mut Ui, m: &mut AppModel, now: Instant) {
@@ -86,8 +88,10 @@ fn plugin_view(ui: &mut Ui, m: &mut AppModel, now: Instant) {
 fn plot_column(ui: &mut Ui, m: &mut AppModel, now: Instant) {
     ui.spacing_mut().item_spacing.y = 12.0;
     header(ui, m, now);
-    let chart_height =
-        (ui.available_height() - LEGEND_HEIGHT - ui.spacing().item_spacing.y).max(0.0);
+    let gain = m.editor.pane == Pane::Gain && m.editor.profile.is_some();
+    let gap = ui.spacing().item_spacing.y;
+    let extra = if gain { COMPRESSION_HEIGHT + gap } else { 0.0 };
+    let chart_height = (ui.available_height() - LEGEND_HEIGHT - gap - extra).max(0.0);
     let (chart, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), chart_height), Sense::hover());
     let mut cui = ui.new_child(UiBuilder::new().id_salt("chart").max_rect(chart));
@@ -107,6 +111,14 @@ fn plot_column(ui: &mut Ui, m: &mut AppModel, now: Instant) {
         spectrum_legend(&mut lui);
     } else {
         ear_legend(&mut lui, m);
+    }
+    if gain {
+        let (row, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), COMPRESSION_HEIGHT),
+            Sense::hover(),
+        );
+        let mut cui = ui.new_child(UiBuilder::new().id_salt("band_compression").max_rect(row));
+        gain::band_compression(&mut cui, m, now);
     }
 }
 
@@ -244,7 +256,7 @@ fn ear_legend(ui: &mut Ui, m: &mut AppModel) {
         swatch(ui, true);
         ui.add(
             Label::new(
-                RichText::new(tr("Bar: soft · dashed: loud"))
+                RichText::new(tr("Bar: soft · dot: medium · dashed: loud"))
                     .size(13.0)
                     .color(c),
             )

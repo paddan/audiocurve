@@ -26,6 +26,8 @@ pub struct Levels {
     pub strength: f64,
     /// Percent, 0...100.
     pub tone: f64,
+    /// Percent, 0...100.
+    pub soften_s: f64,
     pub mpo_dbfs: f64,
     pub output_gain_db: f64,
     pub input_gain_db: f64,
@@ -39,6 +41,7 @@ impl Default for Levels {
         Levels {
             strength: 50.0,
             tone: 0.0,
+            soften_s: 0.0,
             mpo_dbfs: -3.0,
             output_gain_db: 0.0,
             input_gain_db: 0.0,
@@ -50,12 +53,13 @@ impl Default for Levels {
 }
 
 impl Levels {
-    /// The kernel parameters; strength and tone are percentages here and fractions there.
+    /// The kernel parameters; strength, tone and soften S are percentages here and fractions there.
     pub fn params(&self, profile: Option<&HearingProfile>, active: bool) -> Params {
         fitting::params(&ParamsInput {
             profile,
             strength: self.strength / 100.0,
             tone: self.tone / 100.0,
+            soften_s: self.soften_s / 100.0,
             mpo_dbfs: self.mpo_dbfs,
             output_gain_db: self.output_gain_db,
             mode: self.mode,
@@ -66,7 +70,7 @@ impl Levels {
         })
     }
 
-    /// The levels remembered per output. As in the Swift app, strength and tone stay percentages.
+    /// The levels remembered per output. As in the Swift app, percentages stay percentages.
     pub fn to_settings(&self) -> LevelSettings {
         LevelSettings {
             strength: self.strength,
@@ -74,6 +78,7 @@ impl Levels {
             output_gain_db: self.output_gain_db,
             tone: self.tone,
             mpo_dbfs: self.mpo_dbfs,
+            soften_s: self.soften_s,
         }
     }
 
@@ -83,6 +88,7 @@ impl Levels {
         self.output_gain_db = l.output_gain_db;
         self.tone = l.tone;
         self.mpo_dbfs = l.mpo_dbfs;
+        self.soften_s = l.soften_s;
     }
 }
 
@@ -126,6 +132,7 @@ impl Levels {
             Some(Levels {
                 strength: num("strength", d.strength).clamp(0.0, 100.0),
                 tone: num("tone", d.tone).clamp(0.0, 100.0),
+                soften_s: num("soften_s", d.soften_s).clamp(0.0, 100.0),
                 mpo_dbfs: num("mpo_dbfs", d.mpo_dbfs).clamp(*MPO_RANGE.start(), *MPO_RANGE.end()),
                 output_gain_db: num("output_gain_db", d.output_gain_db)
                     .clamp(*OUTPUT_GAIN_RANGE.start(), *OUTPUT_GAIN_RANGE.end()),
@@ -155,6 +162,7 @@ impl Levels {
             "value": {
                 "strength": self.strength,
                 "tone": self.tone,
+                "soften_s": self.soften_s,
                 "mpo_dbfs": self.mpo_dbfs,
                 "output_gain_db": self.output_gain_db,
                 "input_gain_db": self.input_gain_db,

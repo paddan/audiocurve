@@ -298,6 +298,27 @@ impl Editor {
         true
     }
 
+    /// The compression adjustment (percent) of the selected gain bar.
+    pub fn band_compression(&self) -> Option<f64> {
+        let t = self.trim_selection?;
+        self.profile
+            .as_ref()?
+            .compression(t.ear)
+            .get(t.band)
+            .copied()
+    }
+
+    /// Sets the compression adjustment of the selected band on every ear shown.
+    pub fn set_band_compression(&mut self, percent: f64, now: Instant) {
+        let (Some(t), Some(mut p)) = (self.trim_selection, self.profile.clone()) else {
+            return;
+        };
+        for &ear in self.gain_ears.shown() {
+            editing::set_compression(&mut p, ear, t.band, percent);
+        }
+        self.set_profile(p, now);
+    }
+
     /// Mouse down at (x, y) in a plot of size w × h. In the audiogram it grabs the nearest point
     /// (active ear first) or adds one at a standard frequency; in the gain chart it grabs a bar.
     /// `gain_range` is the axis range to freeze for the whole drag.

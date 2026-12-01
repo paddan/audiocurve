@@ -488,12 +488,10 @@ impl HearingSession {
             self.calibration?,
         );
         let id = *self.save_id.get_or_insert_with(Uuid::new_v4);
-        let zeros = vec![0.0; BAND_COUNT];
         let profile = HearingProfile {
             left: result.audiogram(Ear::Left),
             right: result.audiogram(Ear::Right),
-            left_trim_db: zeros.clone(),
-            right_trim_db: zeros,
+            ..HearingProfile::flat()
         };
         let record = HearingTestRecord {
             date: self.test_date,
