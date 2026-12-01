@@ -19,6 +19,8 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
     private static let maxSupportedFrames = 16384
     private static let maxChannels = 2
     private let state: UnsafeMutablePointer<RenderState>
+    /// Set by `deinit` once `state` is freed. Stored properties outlive the `deinit` body.
+    private var isTornDown = false
     /// Host reset request. Set by `reset()` on any thread (release), consumed by the render
     /// block (acquire exchange), which alone may touch the kernel's DSP state. Kept outside
     /// `RenderState` because `Atomic` is noncopyable; allocated once, stable for the AU's life.
@@ -498,7 +500,9 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
             a.setLevels(currentLevels, for: pending.uid)
             store.saveAssignments(a)
         }
-        // No KVO notifications during deinit; free the kernel directly.
+        // No KVO notifications during deinit; free the kernel directly. `AUAudioUnit`'s own dealloc
+        // runs after this body and calls `deallocateRenderResources()` if the host never did.
+        isTornDown = true
         if let k = state.pointee.kernel { ac_kernel_free(k) }
         state.pointee.kernel = nil
         state.pointee.scratch.deallocate()
@@ -570,7 +574,7 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
     }
 
     public override func deallocateRenderResources() {
-        releaseResources()
+        if !isTornDown { releaseResources() }
         super.deallocateRenderResources()
     }
 
