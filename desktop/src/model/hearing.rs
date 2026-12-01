@@ -26,7 +26,6 @@ use audiocurve_core::profile::{Ear, HearingProfile};
 use audiocurve_core::store::ProfileStore;
 use audiocurve_core::tone::ToneSynth;
 use audiocurve_core::volume::VolumeSnapshot;
-use audiocurve_dsp::BAND_COUNT;
 use uuid::Uuid;
 
 use crate::i18n;

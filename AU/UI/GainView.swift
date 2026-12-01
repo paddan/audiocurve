@@ -54,6 +54,7 @@ struct GainView: View {
         let trimSelection: TrimSelection?
         let label: String
         let ears: GainEars
+        let medium: [Ear: [Double]]
     }
 
     var body: some View {
@@ -62,7 +63,8 @@ struct GainView: View {
                             both: [.left: vm.fittings(.left), .right: vm.fittings(.right)],
                             trimSelection: vm.trimSelection,
                             label: vm.trimSelection.map { vm.label(for: $0) } ?? "",
-                            ears: vm.gainEars)
+                            ears: vm.gainEars,
+                            medium: [.left: vm.mediumGain(.left), .right: vm.mediumGain(.right)])
         GeometryReader { geo in
             Canvas { ctx, size in draw(ctx, size, snap) }
                 .contentShape(Rectangle())
@@ -128,6 +130,11 @@ struct GainView: View {
                 dash.addLine(to: CGPoint(x: rect.maxX + 2, y: yl))
                 ctx.stroke(dash, with: .color(Color.primary.opacity(0.85)),
                            style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                // Gain for medium input: a dot.
+                if let medium = snap.medium[ear], medium.indices.contains(band) {
+                    let dot = CGRect(x: rect.midX - 2.5, y: g.y(medium[band]) - 2.5, width: 5, height: 5)
+                    ctx.fill(Path(ellipseIn: dot), with: .color(Color.primary.opacity(0.85)))
+                }
                 // Soft gain of each prescription: speech solid, music dashed. Drawing only, no hit-testing.
                 if let two = snap.both[ear], two.speech.indices.contains(band), two.music.indices.contains(band) {
                     for (gain, style) in [(two.speech[band].gainSoftDB, PrescriptionTick.speech),
@@ -183,6 +190,31 @@ struct GainView: View {
                     }
                 }
         }
+    }
+}
+
+/// The row under the gain chart's legend: how early the selected band reaches its loud gain in
+/// speech, for the ears shown. A double click on its title sets it back to 0.
+struct BandCompressionRow: View {
+    let vm: PluginViewModel
+
+    var body: some View {
+        Group {
+            if let t = vm.trimSelection, let value = vm.bandCompression {
+                SliderRow(title: "Compression, \(Fmt.freq(Bands.centers[t.band]))",
+                          value: Binding(get: { value }, set: { vm.setBandCompression($0) }),
+                          range: -100...100, step: 1, defaultValue: 0) {
+                    "\(Fmt.signed($0)) %"
+                }
+                .help(Text("Speech only. Higher: medium sounds in the band are amplified less, down to the gain for loud sounds. Lower: takes back Soften S in the band."))
+            } else {
+                Text("Click a band to adjust its compression")
+                    .font(Theme.label)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 42, alignment: .top)
     }
 }
 
