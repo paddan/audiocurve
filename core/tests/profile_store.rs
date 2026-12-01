@@ -185,7 +185,7 @@ fn assignments_round_trip() {
     a.assign(
         &OutputDevice { uid: "x".into(), name: "X".into() },
         Some(Uuid::new_v4()),
-        Some(LevelSettings { strength: 1.0, input_gain_db: 0.0, output_gain_db: 0.0, tone: 0.0, mpo_dbfs: -3.0 }),
+        Some(LevelSettings { strength: 1.0, input_gain_db: 0.0, output_gain_db: 0.0, tone: 0.0, mpo_dbfs: -3.0, soften_s: 0.0 }),
     );
     store.save_assignments(&a);
     assert_eq!(store.load_assignments(), a);

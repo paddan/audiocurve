@@ -90,6 +90,9 @@ pub struct LevelSettings {
     pub output_gain_db: f64,
     pub tone: f64,
     pub mpo_dbfs: f64,
+    /// "Soften S", percent. Absent in older files.
+    #[serde(default)]
+    pub soften_s: f64,
 }
 
 /// What an output is set up with: a saved profile and/or level settings.
