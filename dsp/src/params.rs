@@ -58,6 +58,21 @@ impl Params {
             active: 1.0,
         }
     }
+
+    /// Whether the kernel accepts this block. Every value must be finite and every compression
+    /// ratio positive; the one exception is a NaN `speech_weight`, which documents "Speech".
+    /// An invalid block is rejected whole, so the last valid settings stay in force.
+    pub fn is_valid(&self) -> bool {
+        let bands = [&self.left, &self.right, &self.music_left, &self.music_right];
+        let fittings_ok = bands.iter().flat_map(|b| b.iter()).all(|f| {
+            f.gain_soft_db.is_finite() && f.gain_loud_db.is_finite()
+                && f.compression_ratio.is_finite() && f.compression_ratio > 0.0
+        });
+        let values = [self.mpo_dbfs, self.output_gain_db, self.limiter_enabled, self.input_gain_db,
+                      self.auto_mode, self.active];
+        fittings_ok && values.iter().all(|v| v.is_finite())
+            && (self.speech_weight.is_finite() || self.speech_weight.is_nan())
+    }
 }
 
 #[repr(C)]
@@ -75,13 +90,16 @@ pub struct Meters {
 
 /// Static gain curve (dB) for an input level in dBFS.
 /// Below -75: expansion 1:2; -75..-60: constant `gain_soft_db`;
-/// above -60: `gain_soft_db + (L + 60) * (1/CR - 1)`.
+/// above -60: `gain_soft_db + (L + 60) * (1/CR - 1)`, but never below `gain_loud_db` (when that
+/// is the lower one). With the prescribed ratio the loud gain is reached at 0 dBFS; a higher
+/// ratio only reaches it earlier.
 pub fn gain_db(b: &BandFitting, level_dbfs: f64) -> f64 {
     if level_dbfs < -75.0 {
         b.gain_soft_db - (-75.0 - level_dbfs)
     } else if level_dbfs <= -60.0 {
         b.gain_soft_db
     } else {
-        b.gain_soft_db + (level_dbfs + 60.0) * (1.0 / b.compression_ratio - 1.0)
+        let g = b.gain_soft_db + (level_dbfs + 60.0) * (1.0 / b.compression_ratio - 1.0);
+        g.max(b.gain_loud_db.min(b.gain_soft_db))
     }
 }

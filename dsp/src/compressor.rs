@@ -10,6 +10,7 @@
 //! release, and a sustained sound (an /s/) keeps a steady gain until the slow level takes over.
 //! Applied gain is smoothed in dB with 20/3 ms.
 
+use crate::denormal::flush_f64;
 use crate::params::{BandFitting, gain_db};
 
 /// Power averaging time constant (symmetric rise and fall).
@@ -154,7 +155,7 @@ impl BandCompressor {
         let mut g = self.gain_db_smoothed;
         for ((s, go), lo) in x.iter().zip(gain_out.iter_mut()).zip(level_out.iter_mut()) {
             let p = (*s as f64) * (*s as f64);
-            power += (p - power) * self.power_coef;
+            power = flush_f64(power + (p - power) * self.power_coef);
             let l = 10.0 * (2.0 * power + 1e-20).log10();
             fast += (l - fast) * if l > fast { self.fast_attack_coef } else { self.fast_release_coef };
             slow += (l - slow) * if l > slow { self.slow_attack_coef } else { self.slow_release_coef };
@@ -227,5 +228,29 @@ impl BandCompressor {
         self.mpo_db = LEVEL_FLOOR_DB;
         self.mpo_hold_left = 0;
         self.gain_db_smoothed = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detector_power_never_goes_subnormal_in_silence() {
+        let fs = 48000.0;
+        let mut c = BandCompressor::new(fs);
+        let b = BandFitting { gain_soft_db: 20.0, gain_loud_db: 10.0, compression_ratio: 2.0 };
+        let t = blend_timing(1.0);
+        let (mut g, mut m) = ([0f32; 64], [0f32; 64]);
+        let tone: Vec<f32> = (0..64).map(|i| (0.5 * (i as f64 * 0.3).sin()) as f32).collect();
+        for _ in 0..375 {
+            c.analyze(&tone, &b, &b, 1.0, &t, &mut g, &mut m);
+        }
+        let zeros = [0f32; 64];
+        for k in 0..(10 * 48000 / 64) {
+            c.analyze(&zeros, &b, &b, 1.0, &t, &mut g, &mut m);
+            assert!(!c.power.is_subnormal(), "block {k}: {:e}", c.power);
+        }
+        assert_eq!(c.power, 0.0);
     }
 }

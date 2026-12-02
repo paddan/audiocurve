@@ -89,6 +89,7 @@ final class PluginViewModel {
     var view: Pane = .audiogram
     var strength: Double = 50
     var tone: Double = 0
+    var softenS: Double = 0
     var mpo: Double = -3
     var outputGain: Double = 0
     var inputGain: Double = 0
@@ -149,6 +150,7 @@ final class PluginViewModel {
             func value(_ a: ParamAddress) -> Double? { tree.parameter(withAddress: a.rawValue).map { Double($0.value) } }
             strength = value(.strength) ?? strength
             tone = value(.tone) ?? tone
+            softenS = value(.softenS) ?? softenS
             mpo = value(.mpo) ?? mpo
             outputGain = value(.outputGain) ?? outputGain
             inputGain = value(.inputGain) ?? inputGain
@@ -222,6 +224,7 @@ final class PluginViewModel {
         switch a {
         case .strength: strength = value
         case .tone: tone = value
+        case .softenS: softenS = value
         case .mpo: mpo = value
         case .outputGain: outputGain = value
         case .mode: mode = CompressionMode(rawValue: Int(value.rounded())) ?? .auto
@@ -235,6 +238,7 @@ final class PluginViewModel {
         switch a {
         case .strength: strength = value
         case .tone: tone = value
+        case .softenS: softenS = value
         case .mpo: mpo = value
         case .outputGain: outputGain = value
         case .mode: mode = CompressionMode(rawValue: Int(value.rounded())) ?? .auto
@@ -363,9 +367,37 @@ final class PluginViewModel {
     /// Both prescriptions for one ear (speech and music), from the same profile and settings.
     func fittings(_ ear: Ear) -> (speech: [BandFitting], music: [BandFitting]) {
         guard let p = profile else { return ([], []) }
-        let s = strength / 100, t = tone / 100
-        return (FittingRule.bands(for: p, ear: ear, strength: s, tone: t, prescription: .speech),
-                FittingRule.bands(for: p, ear: ear, strength: s, tone: t, prescription: .music))
+        let s = strength / 100, t = tone / 100, soften = softenS / 100
+        return (FittingRule.bands(for: p, ear: ear, strength: s, tone: t, softenS: soften, prescription: .speech),
+                FittingRule.bands(for: p, ear: ear, strength: s, tone: t, softenS: soften, prescription: .music))
+    }
+
+    /// The gain per band at -45 dBFS, about the level of an /s/ in speech, of the fitting in effect.
+    func mediumGain(_ ear: Ear) -> [Double] {
+        let f = fittings(ear)
+        let w: Double = switch mode {
+        case .speech: 1
+        case .music: 0
+        case .auto: min(max(Double(meters.speech), 0), 1)
+        }
+        return zip(f.speech, f.music).map {
+            w * FittingRule.gainDB($0, inputLevelDBFS: -45) + (1 - w) * FittingRule.gainDB($1, inputLevelDBFS: -45)
+        }
+    }
+
+    /// The compression adjustment (percent) of the selected gain bar.
+    var bandCompression: Double? {
+        guard let t = trimSelection, let c = profile?.compression(t.ear), c.indices.contains(t.band) else { return nil }
+        return c[t.band]
+    }
+
+    /// Sets the compression adjustment of the selected band on every ear shown.
+    func setBandCompression(_ percent: Double) {
+        guard let t = trimSelection, var p = profile else { return }
+        for ear in gainEars.shown {
+            AudiogramEditing.setCompression(&p, ear: ear, band: t.band, percent: percent)
+        }
+        commit(p)
     }
 
     /// The fitting in effect: the chosen prescription, or in Auto the classifier-weighted blend.

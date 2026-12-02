@@ -1,5 +1,6 @@
 //! Level meters: `MeterState` runs on the audio thread, `AtomicMeters` is shared.
 
+use crate::denormal::flush_f32;
 use crate::params::Meters;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -40,7 +41,7 @@ impl MeterState {
             let mut p = self.power[ch];
             let mut m = 0.0f32;
             for &s in x {
-                p += self.alpha * (s * s - p);
+                p = flush_f32(p + self.alpha * (s * s - p));
                 m = m.max(s.abs());
             }
             self.power[ch] = p;
@@ -129,5 +130,21 @@ impl AtomicMeters {
             reduction_db: [g(8), g(9)],
             speech: g(10),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rms_power_never_goes_subnormal_in_silence() {
+        let mut m = MeterState::new(8000.0);
+        m.update(&[0.9; 64], &[0.9; 64]);
+        for k in 0..(60 * 8000 / 64) {
+            m.update(&[0.0; 64], &[0.0; 64]);
+            assert!(m.power.iter().all(|p| !p.is_subnormal()), "block {k}: {:?}", m.power);
+        }
+        assert_eq!(m.power, [0.0; 2]);
     }
 }

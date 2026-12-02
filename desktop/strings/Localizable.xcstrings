@@ -1679,48 +1679,48 @@
         }
       }
     },
-    "Bar: soft · dashed: loud": {
+    "Bar: soft · dot: medium · dashed: loud": {
       "localizations": {
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Søjle: svag · stiplet: kraftig"
+            "value": "Søjle: svag · prik: middel · stiplet: kraftig"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Balken: leise · gestrichelt: laut"
+            "value": "Balken: leise · Punkt: mittel · gestrichelt: laut"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Barra: suave · trazos: fuerte"
+            "value": "Barra: suave · punto: medio · trazos: fuerte"
           }
         },
         "fi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pylväs: hiljainen · katkoviiva: kova"
+            "value": "Pylväs: hiljainen · piste: keski · katkoviiva: kova"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Barre : faible · tirets : fort"
+            "value": "Barre : faible · point : moyen · tirets : fort"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Søyle: svak · stiplet: sterk"
+            "value": "Søyle: svak · prikk: middels · stiplet: sterk"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stapel: svag · streckad: stark"
+            "value": "Stapel: svag · prick: medel · streckad: stark"
           }
         }
       }
@@ -2097,6 +2097,53 @@
         }
       }
     },
+    "Click a band to adjust its compression": {
+      "comment": "Hint under the gain chart while no band is selected",
+      "localizations": {
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klik på et bånd for at justere dets kompression"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Band anklicken, um seine Kompression anzupassen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haz clic en una banda para ajustar su compresión"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Säädä kaistan kompressiota napsauttamalla sitä"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cliquez sur une bande pour régler sa compression"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klikk på et bånd for å justere kompresjonen"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klicka på ett band för att justera dess kompression"
+          }
+        }
+      }
+    },
     "Close": {
       "localizations": {
         "sv": {
@@ -2186,6 +2233,53 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kompression"
+          }
+        }
+      }
+    },
+    "Compression, %@": {
+      "comment": "Slider under the gain chart: speech compression of one band (frequency)",
+      "localizations": {
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompression, %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompression, %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compresión, %@"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompressio, %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compression, %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompresjon, %@"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompression, %@"
           }
         }
       }
@@ -6209,6 +6303,100 @@
         }
       }
     },
+    "Soften S": {
+      "comment": "Slider and parameter name: softens S sounds in speech",
+      "localizations": {
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dæmp S"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "S dämpfen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suavizar la S"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pehmennä S"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adoucir les S"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demp S"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dämpa S"
+          }
+        }
+      }
+    },
+    "Softens S sounds in speech. Softer consonants and music are kept. Each band can be adjusted in the Gain view.": {
+      "comment": "Help text of the Soften S slider",
+      "localizations": {
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dæmper s-lyde i tale. Svagere konsonanter og musik bevares. Hvert bånd kan justeres i Gain-visningen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dämpft S-Laute in Sprache. Leisere Konsonanten und Musik bleiben erhalten. Jedes Band lässt sich in der Verstärkungsansicht anpassen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suaviza los sonidos S del habla. Se conservan las consonantes más suaves y la música. Cada banda se puede ajustar en la vista de ganancia."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pehmentää puheen s-äänteitä. Hiljaisemmat konsonantit ja musiikki säilyvät. Jokaista kaistaa voi säätää vahvistusnäkymässä."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adoucit les sons S de la parole. Les consonnes plus faibles et la musique sont conservées. Chaque bande se règle dans la vue Gain."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demper s-lyder i tale. Svakere konsonanter og musikk beholdes. Hvert bånd kan justeres i Gain-visningen."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dämpar s-ljud i tal. Svagare konsonanter och musik behålls. Varje band kan justeras i Gain-vyn."
+          }
+        }
+      }
+    },
     "Spectrum": {
       "localizations": {
         "da": {
@@ -6344,6 +6532,53 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tal"
+          }
+        }
+      }
+    },
+    "Speech only. Higher: medium sounds in the band are amplified less, down to the gain for loud sounds. Lower: takes back Soften S in the band.": {
+      "comment": "Help text of the band compression slider",
+      "localizations": {
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun for tale. Højere: middelkraftige lyde i båndet forstærkes mindre, ned til forstærkningen for kraftige lyde. Lavere: ophæver Dæmp S i båndet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur für Sprache. Höher: Mittellaute Klänge im Band werden weniger verstärkt, bis hinunter zur Verstärkung für laute Klänge. Niedriger: nimmt S dämpfen im Band zurück."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo para el habla. Más alto: los sonidos medios de la banda se amplifican menos, hasta la ganancia de los sonidos fuertes. Más bajo: anula Suavizar la S en la banda."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vain puheelle. Suurempi: kaistan keskivoimakkaita ääniä vahvistetaan vähemmän, enintään kovien äänten vahvistukseen asti. Pienempi: kumoaa Pehmennä S -säädön kaistalla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parole uniquement. Plus haut : les sons moyens de la bande sont moins amplifiés, jusqu’au gain des sons forts. Plus bas : annule Adoucir les S dans la bande."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bare for tale. Høyere: middels sterke lyder i båndet forsterkes mindre, ned til forsterkningen for sterke lyder. Lavere: opphever Demp S i båndet."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bara för tal. Högre: medelstarka ljud i bandet förstärks mindre, ner till förstärkningen för starka ljud. Lägre: tar tillbaka Dämpa S i bandet."
           }
         }
       }

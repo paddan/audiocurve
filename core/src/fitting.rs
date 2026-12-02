@@ -46,8 +46,38 @@ pub fn interpolated_hl(a: &Audiogram, f: f64) -> f64 {
     last.threshold_db_hl
 }
 
-/// Per-band fitting for one ear. `strength` and `tone` are clamped to 0...1; NaN counts as 0.
+/// The bands "Soften S" works on, where the energy of /s/ lies.
+pub fn is_s_band(f: f64) -> bool {
+    f >= 4000.0
+}
+
+/// How much earlier than prescribed a speech band reaches its loud gain, 0...1: "Soften S"
+/// (0...1) in the S bands plus the profile's own adjustment (percent) for the band.
+fn extra_compression(p: &HearingProfile, ear: Ear, band: usize, soften_s: f64) -> f64 {
+    let base = if is_s_band(CENTERS[band]) { clamp01(soften_s) } else { 0.0 };
+    clamp01(base + p.compression(ear).get(band).copied().unwrap_or(0.0) / 100.0)
+}
+
+/// `bands_softened` with "Soften S" at 0.
 pub fn bands(p: &HearingProfile, ear: Ear, strength: f64, tone: f64, rx: Prescription) -> [BandFitting; BAND_COUNT] {
+    bands_softened(p, ear, strength, tone, 0.0, rx)
+}
+
+/// Per-band fitting for one ear. `strength`, `tone` and `soften_s` are clamped to 0...1; NaN
+/// counts as 0.
+///
+/// Soft sounds and loud sounds keep their prescribed gains; extra compression only moves the
+/// level where the loud gain is reached down from 0 dBFS, to -40 dBFS at the most (the kernel's
+/// `gain_db` stops there). A band whose two gains are equal is not affected, and neither is
+/// the music prescription.
+pub fn bands_softened(
+    p: &HearingProfile,
+    ear: Ear,
+    strength: f64,
+    tone: f64,
+    soften_s: f64,
+    rx: Prescription,
+) -> [BandFitting; BAND_COUNT] {
     let s = clamp01(strength);
     let tn = clamp01(tone);
     let audiogram = p.audiogram(ear);
@@ -87,13 +117,20 @@ pub fn bands(p: &HearingProfile, ear: Ear, strength: f64, tone: f64, rx: Prescri
         let t = trim.get(i).copied().unwrap_or(0.0);
         let g_soft = (tone_soft + t) * s;
         let g_loud = (tone_loud + t) * s;
-        BandFitting { gain_soft_db: g_soft, gain_loud_db: g_loud, compression_ratio: ratio(g_soft, g_loud, max_ratio) }
+        let extra = if rx == Prescription::Speech { extra_compression(p, ear, i, soften_s) } else { 0.0 };
+        BandFitting {
+            gain_soft_db: g_soft,
+            gain_loud_db: g_loud,
+            compression_ratio: ratio(g_soft, g_loud, extra, max_ratio),
+        }
     })
 }
 
-/// Compression ratio from the soft-to-loud gain difference over a 60 dB input range.
-fn ratio(soft: f64, loud: f64, max_ratio: f64) -> f64 {
-    let den = 60.0 - (soft - loud);
+/// Compression ratio from the soft-to-loud gain difference over a 60 dB input range, which
+/// `extra` (0...1) shrinks to as little as 20 dB. The limit grows with it, from `max_ratio` to 10.
+fn ratio(soft: f64, loud: f64, extra: f64, max_ratio: f64) -> f64 {
+    let max_ratio = max_ratio + (10.0 - max_ratio) * extra;
+    let den = 60.0 - (soft - loud) * (1.0 + 2.0 * extra);
     if den <= 0.0 { max_ratio } else { (60.0 / den).max(1.0).min(max_ratio) }
 }
 
@@ -118,13 +155,15 @@ pub fn blend(
     })
 }
 
-/// Everything `params` needs. `new` sets the defaults: tone 0, compression and limiter on,
+/// Everything `params` needs. `new` sets the defaults: tone 0, soften S 0, compression and limiter on,
 /// input gain 0, active.
 #[derive(Clone, Copy, Debug)]
 pub struct ParamsInput<'a> {
     pub profile: Option<&'a HearingProfile>,
     pub strength: f64,
     pub tone: f64,
+    /// "Soften S", 0...1.
+    pub soften_s: f64,
     pub mpo_dbfs: f64,
     pub output_gain_db: f64,
     pub mode: CompressionMode,
@@ -148,6 +187,7 @@ impl<'a> ParamsInput<'a> {
             profile,
             strength,
             tone: 0.0,
+            soften_s: 0.0,
             mpo_dbfs,
             output_gain_db,
             mode,
@@ -164,7 +204,7 @@ pub fn params(input: &ParamsInput) -> Params {
     let s = clamp01(input.strength);
     let set = |ear: Ear, rx: Prescription| -> [BandFitting; BAND_COUNT] {
         let b = match input.profile {
-            Some(p) => bands(p, ear, s, input.tone, rx),
+            Some(p) => bands_softened(p, ear, s, input.tone, input.soften_s, rx),
             None => [BandFitting::UNITY; BAND_COUNT],
         };
         if input.compression {

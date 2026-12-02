@@ -15,18 +15,20 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
         var kernel: OpaquePointer?
         var maxFrames: UInt32 = 0
         var scratch: UnsafeMutablePointer<Float>
-        /// Host bypass request. Plain word written outside render, read once per render.
-        var bypass: Bool = false
-        /// Render-thread private: the previous render was bypassed.
-        var wasBypassed: Bool = false
     }
     private static let maxSupportedFrames = 16384
     private static let maxChannels = 2
     private let state: UnsafeMutablePointer<RenderState>
+    /// Set by `deinit` once `state` is freed. Stored properties outlive the `deinit` body.
+    private var isTornDown = false
     /// Host reset request. Set by `reset()` on any thread (release), consumed by the render
     /// block (acquire exchange), which alone may touch the kernel's DSP state. Kept outside
     /// `RenderState` because `Atomic` is noncopyable; allocated once, stable for the AU's life.
     private let resetRequested: UnsafeMutablePointer<Atomic<Bool>>
+    /// Host bypass request. Written by `shouldBypassEffect` on any thread, read once per render
+    /// and handed to the kernel, which crossfades to the latency-compensated input. Same
+    /// lifetime as `resetRequested`.
+    private let bypassRequested: UnsafeMutablePointer<Atomic<Bool>>
 
     /// Guards `model`, `latestParams` and every control-side use of `state.kernel`
     /// (set_params / meters / free). Never taken on the render thread.
@@ -82,6 +84,8 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
         state.initialize(to: RenderState(kernel: nil, maxFrames: 0, scratch: scratch))
         resetRequested = .allocate(capacity: 1)
         resetRequested.initialize(to: Atomic(false))
+        bypassRequested = .allocate(capacity: 1)
+        bypassRequested.initialize(to: Atomic(false))
         inputBus = try AUAudioUnitBus(format: format)
         outputBus = try AUAudioUnitBus(format: format)
         try super.init(componentDescription: componentDescription, options: options)
@@ -368,7 +372,7 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
             case .applyLevels(let l):
                 var v = ParamValues()
                 v.apply(l)
-                for a in [ParamAddress.strength, .inputGain, .outputGain, .tone, .mpo] {
+                for a in ParamAddress.levels {
                     setParameter(a, AUValue(v[a]))
                 }
             }
@@ -448,7 +452,8 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
     private func recompute() {
         let active = isProcessingActive
         lock.lock(); defer { lock.unlock() }
-        let p = FittingRule.params(profile: _profile, strength: model.strength / 100, tone: model.tone / 100, mpoDBFS: model.mpo,
+        let p = FittingRule.params(profile: _profile, strength: model.strength / 100, tone: model.tone / 100,
+                                   softenS: model.softenS / 100, mpoDBFS: model.mpo,
                                    outputGainDB: model.outputGain,
                                    mode: CompressionMode(rawValue: model.mode) ?? .auto,
                                    compression: model.compression != 0, limiter: model.limiter != 0,
@@ -496,13 +501,17 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
             a.setLevels(currentLevels, for: pending.uid)
             store.saveAssignments(a)
         }
-        // No KVO notifications during deinit; free the kernel directly.
+        // No KVO notifications during deinit; free the kernel directly. `AUAudioUnit`'s own dealloc
+        // runs after this body and calls `deallocateRenderResources()` if the host never did.
+        isTornDown = true
         if let k = state.pointee.kernel { ac_kernel_free(k) }
         state.pointee.kernel = nil
         state.pointee.scratch.deallocate()
         state.deallocate()
         resetRequested.deinitialize(count: 1)
         resetRequested.deallocate()
+        bypassRequested.deinitialize(count: 1)
+        bypassRequested.deallocate()
     }
 
     public override var inputBusses: AUAudioUnitBusArray { inputBusArray }
@@ -515,8 +524,8 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
     }
 
     public override var shouldBypassEffect: Bool {
-        get { state.pointee.bypass }
-        set { state.pointee.bypass = newValue }
+        get { bypassRequested.pointee.load(ordering: .relaxed) }
+        set { bypassRequested.pointee.store(newValue, ordering: .relaxed) }
     }
 
     /// Clears envelopes and filter/delay state. Called by hosts outside render.
@@ -566,13 +575,14 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
     }
 
     public override func deallocateRenderResources() {
-        releaseResources()
+        if !isTornDown { releaseResources() }
         super.deallocateRenderResources()
     }
 
     public override var internalRenderBlock: AUInternalRenderBlock {
         let state = self.state
         let resetRequested = self.resetRequested
+        let bypassRequested = self.bypassRequested
         let stride = Self.maxSupportedFrames
         return { _, timestamp, frameCount, _, outputData, _, pullInputBlock in
             let kernel = state.pointee.kernel
@@ -586,21 +596,22 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
             }
             var flags = AudioUnitRenderActionFlags()
             let err = pull(&flags, timestamp, frameCount, 0, outputData)
-            if state.pointee.bypass {
-                state.pointee.wasBypassed = true
-                return err
-            }
-            // Host reset request and leaving bypass share one reset (drops stale envelope/delay state).
-            var needsReset = resetRequested.pointee.exchange(false, ordering: .acquiring)
-            if state.pointee.wasBypassed {
-                state.pointee.wasBypassed = false
-                needsReset = true
-            }
-            if needsReset, let kernel { ac_kernel_reset(kernel) }
+            // The kernel keeps running in bypass: it crossfades to the input delayed by the
+            // reported latency, so the timing never jumps and no reset is needed on return.
+            let bypass = bypassRequested.pointee.load(ordering: .relaxed)
+            if resetRequested.pointee.exchange(false, ordering: .acquiring), let kernel { ac_kernel_reset(kernel) }
             if err == noErr, let kernel, abl.count >= 2,
                let l = abl[0].mData, let r = abl[1].mData {
+                ac_kernel_set_bypass(kernel, bypass ? 1 : 0)
                 ac_kernel_process(kernel, l.assumingMemoryBound(to: Float.self),
                                   r.assumingMemoryBound(to: Float.self), frameCount)
+            } else if bypass && err == noErr {
+                // Bypass without a kernel (latency then reports 0): the pulled input as is.
+            } else {
+                // No kernel, no input or an unexpected layout: silence, never unprotected sound.
+                for i in 0..<abl.count {
+                    if let d = abl[i].mData { memset(d, 0, Int(abl[i].mDataByteSize)) }
+                }
             }
             return err
         }

@@ -20,12 +20,13 @@ struct PluginView: View {
                 header
                 chart
                 if vm.view == .spectrum { SpectrumLegend() } else { EarLegend(vm: vm) }
+                if vm.view == .gain && vm.profile != nil { BandCompressionRow(vm: vm) }
             }
             ControlsPanel(vm: vm)
                 .frame(width: 232)
         }
         .padding(16)
-        .frame(minWidth: 640, minHeight: 640)
+        .frame(minWidth: 640, minHeight: 690)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { vm.startMeters() }
         .onDisappear { vm.stopMeters() }
@@ -176,7 +177,7 @@ private struct EarLegend: View {
             Spacer()
             if vm.profile != nil && vm.view == .gain {
                 HStack(spacing: 8) {
-                    Text("Bar: soft · dashed: loud")
+                    Text("Bar: soft · dot: medium · dashed: loud")
                     tickSwatch(.speech, title: Text("Speech"))
                     tickSwatch(.music, title: Text("Music"))
                 }

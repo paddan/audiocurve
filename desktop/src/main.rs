@@ -317,7 +317,7 @@ fn native_options() -> eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("AudioCurve")
             .with_app_id("se.lindefors.audiocurve")
-            .with_inner_size([900.0, 720.0])
+            .with_inner_size([900.0, 770.0])
             .with_min_inner_size(main_window::MIN_WINDOW_SIZE),
         ..Default::default()
     }

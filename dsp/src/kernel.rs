@@ -3,6 +3,7 @@
 use crate::bands::BAND_COUNT;
 use crate::classifier::Classifier;
 use crate::compressor::{BandCompressor, Timing, blend_timing};
+use crate::denormal::{FtzGuard, flush_f64};
 use crate::filterbank::{BandBuffers, Filterbank};
 use crate::limiter::{soft_knee_db, Limiter};
 use crate::meters::{AtomicMeters, MeterState, ReductionMeter};
@@ -11,6 +12,7 @@ use crate::spectrum::{Capture, Reader, Spectrum};
 use crate::triple::TripleBuffer;
 use std::cell::UnsafeCell;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Output-gain smoothing time constant: 20/3 ms.
 const GAIN_TAU_S: f64 = 0.020 / 3.0;
@@ -147,7 +149,7 @@ impl Ear {
             for i in 0..BAND_COUNT {
                 let target = if p[i] > cap { 10.0 * (p[i] / cap).log10() } else { 0.0 };
                 let a = &mut self.atten[i];
-                *a += (target - *a) * if target > *a { ca } else { cr };
+                *a = flush_f64(*a + (target - *a) * if target > *a { ca } else { cr });
                 // Apply to the delayed sample: the attenuation already saw what is coming.
                 let (xb, gb) = (self.delay_band[i][d], self.delay_gain[i][d]);
                 self.delay_band[i][d] = self.bufs.bands[i][t];
@@ -207,14 +209,17 @@ impl SmoothGain {
     }
 }
 
-/// Crossfade between the processed signal and the input delayed by the kernel latency,
-/// so turning processing on or off never clicks and never changes the timing.
+/// Crossfade between the processed band output and the input delayed by the band lookahead,
+/// so turning processing on or off never clicks and never changes the timing. It runs before
+/// the limiter, so the ceiling covers the finished mix during the whole fade.
 struct Activity {
     ring: [Vec<f32>; 2],
     pos: usize,
     dry: [Vec<f32>; 2],
-    g: f32,
-    step: f32,
+    /// Fade position in samples, 0 (dry) ..= `fade_len` (processed). An integer, so the fade
+    /// lasts exactly `fade_len` samples at every rate (an f32 step sum ends early).
+    k: u32,
+    fade_len: u32,
     init: bool,
 }
 
@@ -226,8 +231,8 @@ impl Activity {
             ring: [vec![0.0; latency + 1], vec![0.0; latency + 1]],
             pos: 0,
             dry: [vec![0.0; max_frames], vec![0.0; max_frames]],
-            g: 1.0,
-            step: (1.0 / (Self::FADE_S * fs)) as f32,
+            k: 0,
+            fade_len: ((Self::FADE_S * fs).round() as u32).max(1),
             init: false,
         }
     }
@@ -240,6 +245,12 @@ impl Activity {
         self.init = false;
     }
 
+    /// True once the fade to inactive is complete (or the kernel started inactive): the
+    /// output is the dry input only.
+    fn fully_dry(&self) -> bool {
+        self.init && self.k == 0
+    }
+
     /// Keep a copy of the (sanitized) input before processing.
     fn capture(&mut self, l: &[f32], r: &[f32]) {
         self.dry[0][..l.len()].copy_from_slice(l);
@@ -248,9 +259,9 @@ impl Activity {
 
     /// Mix the processed `l`/`r` with the delayed dry input.
     fn mix(&mut self, active: bool, l: &mut [f32], r: &mut [f32]) {
-        let target = if active { 1.0 } else { 0.0 };
+        let target = if active { self.fade_len } else { 0 };
         if !self.init {
-            self.g = target;
+            self.k = target;
             self.init = true;
         }
         let len = self.ring[0].len();
@@ -261,11 +272,13 @@ impl Activity {
             let o = if p + 1 == len { 0 } else { p + 1 };
             let (dl, dr) = (self.ring[0][o], self.ring[1][o]);
             self.pos = o;
-            if self.g != target {
-                self.g = if self.g < target { (self.g + self.step).min(target) } else { (self.g - self.step).max(target) };
+            if self.k < target {
+                self.k += 1;
+            } else if self.k > target {
+                self.k -= 1;
             }
-            let g = self.g;
-            if g < 1.0 {
+            if self.k < self.fade_len {
+                let g = self.k as f32 / self.fade_len as f32;
                 l[i] = g * l[i] + (1.0 - g) * dl;
                 r[i] = g * r[i] + (1.0 - g) * dr;
             }
@@ -289,7 +302,6 @@ struct Dsp {
 impl Dsp {
     fn new(fs: f64, max_frames: usize) -> Self {
         let limiter = Limiter::new(fs, max_frames);
-        let latency = limiter.latency_frames() + Ear::lookahead(fs);
         Self {
             max_frames,
             ears: [Ear::new(fs, max_frames), Ear::new(fs, max_frames)],
@@ -300,7 +312,7 @@ impl Dsp {
             classifier: Classifier::new(fs),
             input_gain: SmoothGain::new(fs),
             output_gain: SmoothGain::new(fs),
-            activity: Activity::new(fs, max_frames, latency),
+            activity: Activity::new(fs, max_frames, Ear::lookahead(fs)),
         }
     }
 
@@ -343,14 +355,23 @@ impl Dsp {
             capture.put_in(base, cl, cr);
             let (rms, peak) = self.in_meter.update(cl, cr);
             meters.store_in(rms, peak);
-            self.classifier.process(cl, cr);
-            let speech = self.classifier.speech() as f64;
-            meters.store_speech(speech as f32);
-            let weight = if p.auto_mode >= 0.5 { speech } else { if p.speech_weight.is_nan() { 1.0 } else { p.speech_weight.clamp(0.0, 1.0) } };
-            let timing = blend_timing(weight);
-            // pre_process: identity (reserved for v2)
-            let red_l = self.ears[0].run(cl, &p.left, &p.music_left, weight, &timing, band_ceiling);
-            let red_r = self.ears[1].run(cr, &p.right, &p.music_right, weight, &timing, band_ceiling);
+            // The bands run per classifier frame: a frame uses the speech value decided by the
+            // frames before it, so when the weight changes depends on the signal's timeline,
+            // never on the host's block size.
+            let (mut red_l, mut red_r) = (0f32, 0f32);
+            let mut s = 0;
+            while s < cl.len() {
+                let e = (s + self.classifier.frames_to_boundary()).min(cl.len());
+                let speech = self.classifier.speech() as f64;
+                let weight = if p.auto_mode >= 0.5 { speech } else if p.speech_weight.is_nan() { 1.0 } else { p.speech_weight.clamp(0.0, 1.0) };
+                let timing = blend_timing(weight);
+                self.classifier.process(&cl[s..e], &cr[s..e]);
+                // pre_process: identity (reserved for v2)
+                red_l = red_l.max(self.ears[0].run(&mut cl[s..e], &p.left, &p.music_left, weight, &timing, band_ceiling));
+                red_r = red_r.max(self.ears[1].run(&mut cr[s..e], &p.right, &p.music_right, weight, &timing, band_ceiling));
+                s = e;
+            }
+            meters.store_speech(self.classifier.speech());
             self.output_gain.apply(p.output_gain_db, cl, cr);
             // Defence in depth: never feed a non-finite value to the limiter. Drop the
             // chunk and restart every filter/envelope from a clean state.
@@ -359,12 +380,19 @@ impl Dsp {
                 cl.fill(0.0);
                 cr.fill(0.0);
             }
-            if limiter_on {
+            let active = p.active >= 0.5;
+            // Decided before the mix: a fade that ends inside this chunk keeps the ceiling
+            // until the next one, never the other way round.
+            let protect = active || !self.activity.fully_dry();
+            self.activity.mix(active, cl, cr);
+            if !limiter_on {
+                self.limiter.process_bypass(cl, cr);
+            } else if protect {
                 self.limiter.process(cl, cr, p.mpo_dbfs);
             } else {
-                self.limiter.process_bypass(cl, cr);
+                // Fully inactive: transparent, the gain releases smoothly to unity.
+                self.limiter.process_released(cl, cr);
             }
-            self.activity.mix(p.active >= 0.5, cl, cr);
             let (rms, peak) = self.out_meter.update(cl, cr);
             meters.store_out(rms, peak);
             let lim = self.limiter.last_reduction_db();
@@ -384,10 +412,11 @@ pub struct Handle {
     reader: Mutex<Reader>,
     dsp: UnsafeCell<Dsp>,
     latency: u32,
+    bypass: AtomicBool,
 }
 
 // SAFETY: `params` is single-writer/single-reader (see `set_params`/`process`), `meters`
-// is atomic, and `dsp` is only touched from the (single) audio thread via the unsafe
+// and `bypass` are atomic, and `dsp` is only touched from the (single) audio thread via the unsafe
 // `process`/`reset` whose contract requires that.
 unsafe impl Sync for Handle {}
 unsafe impl Send for Handle {}
@@ -406,12 +435,19 @@ impl Handle {
             reader: Mutex::new(Reader::new(fs)),
             dsp: UnsafeCell::new(dsp),
             latency,
+            bypass: AtomicBool::new(false),
         }))
     }
 
-    /// Must be called from one thread at a time.
-    pub fn set_params(&self, p: &Params) {
-        self.params.write(*p);
+    /// Publishes `p` if it is valid (`Params::is_valid`) and returns whether it did; an invalid
+    /// block is ignored whole, so the last valid one (or the defaults) stays in force. Must be
+    /// called from one thread at a time.
+    pub fn set_params(&self, p: &Params) -> bool {
+        let ok = p.is_valid();
+        if ok {
+            self.params.write(*p);
+        }
+        ok
     }
 
     /// Processes `min(l.len(), r.len())` frames in place.
@@ -421,10 +457,20 @@ impl Handle {
     pub unsafe fn process(&self, l: &mut [f32], r: &mut [f32]) {
         debug_assert_eq!(l.len(), r.len());
         let n = l.len().min(r.len());
-        let p = self.params.read();
+        let _ftz = FtzGuard::new();
+        let mut p = self.params.read();
+        if self.bypass.load(Ordering::Relaxed) {
+            p.active = 0.0;
+        }
         // SAFETY: exclusive access guaranteed by the caller contract.
         let dsp = unsafe { &mut *self.dsp.get() };
         dsp.process(&p, &self.meters, &self.capture, &mut l[..n], &mut r[..n]);
+    }
+
+    /// Host bypass: overrides `Params::active` with "inactive" while on, so the switch uses
+    /// the same latency-compensated, ceiling-protected crossfade. Lock-free, any thread.
+    pub fn set_bypass(&self, on: bool) {
+        self.bypass.store(on, Ordering::Relaxed);
     }
 
     pub fn latency_frames(&self) -> u32 {
@@ -474,6 +520,27 @@ mod tests {
             assert!(y >= prev && y <= -10.0);
             prev = y;
         }
+    }
+
+    #[test]
+    fn budget_attenuation_never_goes_subnormal_in_silence() {
+        let fs = 8000.0;
+        let mut e = Ear::new(fs, 64);
+        let fit = [crate::params::BandFitting { gain_soft_db: 20.0, gain_loud_db: 20.0, compression_ratio: 1.0 }; BAND_COUNT];
+        let t = crate::compressor::blend_timing(1.0);
+        let mut tone: Vec<f32> = (0..64).map(|i| (0.9 * (i as f64 * 0.7).sin()) as f32).collect();
+        for _ in 0..125 {
+            let mut x = tone.clone();
+            e.run(&mut x, &fit, &fit, 1.0, &t, -20.0);
+        }
+        assert!(e.atten.iter().any(|&a| a > 1.0), "budget never engaged: {:?}", e.atten);
+        tone.fill(0.0);
+        for k in 0..(300 * 8000 / 64) {
+            let mut x = tone.clone();
+            e.run(&mut x, &fit, &fit, 1.0, &t, -20.0);
+            assert!(e.atten.iter().all(|a| !a.is_subnormal()), "block {k}: {:?}", e.atten);
+        }
+        assert_eq!(e.atten, [0.0; BAND_COUNT]);
     }
 
     #[test]

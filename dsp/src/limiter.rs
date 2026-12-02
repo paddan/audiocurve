@@ -11,7 +11,12 @@
 //!
 //! Output = input delayed by `L + TP_TAPS_PER_PHASE/2` times `g`, then a hard clamp to +-c, so
 //! the ceiling is a guarantee. The guard keeps the clamp idle and covers the error of the short
-//! interpolator.
+//! interpolator. The clamp level travels through the delay with the sample whose gain was
+//! computed against it, so a ceiling change takes effect with the lookahead: it never clips
+//! samples already in flight and never lets new ones through unprotected.
+//!
+//! `process_released` drops the ceiling (need = 1, clamp at 0 dBFS) without resetting the
+//! gain: it releases smoothly to unity, so protection can end without a step.
 
 const LOOKAHEAD_S: f64 = 0.005;
 const RELEASE_S: f64 = 0.150;
@@ -108,7 +113,8 @@ struct Chan {
     /// Last `L` window minima `h` and their sum.
     h_ring: Vec<f32>,
     h_sum: f64,
-    g: f32,
+    /// f64: an f32 release stalls about 2e-4 below unity at 48 kHz.
+    g: f64,
 }
 
 impl Chan {
@@ -189,9 +195,13 @@ impl Chan {
         if rpos + 1 == self.h_ring.len() {
             self.h_sum = self.h_ring.iter().map(|&v| v as f64).sum();
         }
-        let gb = ((self.h_sum / self.h_ring.len() as f64) as f32).min(1.0);
+        let gb = (self.h_sum / self.h_ring.len() as f64).min(1.0);
         self.g = if gb < self.g { gb } else { self.g + (gb - self.g) * s.a_release };
-        self.g
+        // Snap the last bit of the release so a released limiter is bit-transparent.
+        if gb >= 1.0 && self.g > 1.0 - 1e-7 {
+            self.g = 1.0;
+        }
+        self.g as f32
     }
 }
 
@@ -200,7 +210,7 @@ struct Shared {
     taps: [[f32; TP_TAPS_PER_PHASE]; PHASES],
     c_guard: f32,
     k0: f32,
-    a_release: f32,
+    a_release: f64,
 }
 
 pub struct Limiter {
@@ -217,6 +227,8 @@ pub struct Limiter {
     shared: Shared,
     /// Smallest gain applied per channel during the last `process` call.
     min_g: [f32; 2],
+    /// Clamp level per delayed sample, indexed like `Chan::delay`.
+    clamp: Vec<f32>,
 }
 
 impl Limiter {
@@ -235,9 +247,10 @@ impl Limiter {
                 taps: tp_taps(),
                 c_guard: 1.0,
                 k0: 1.0,
-                a_release: (1.0 - (-1.0 / (RELEASE_S * fs)).exp()) as f32,
+                a_release: 1.0 - (-1.0 / (RELEASE_S * fs)).exp(),
             },
             min_g: [1.0; 2],
+            clamp: vec![1.0; latency + 1],
         }
     }
 
@@ -257,6 +270,7 @@ impl Limiter {
         self.rpos = 0;
         self.t = 0;
         self.min_g = [1.0; 2];
+        self.clamp.fill(1.0);
     }
 
     #[inline]
@@ -272,6 +286,7 @@ impl Limiter {
     pub fn process_bypass(&mut self, l: &mut [f32], r: &mut [f32]) {
         self.ch.iter_mut().for_each(Chan::reset_gain);
         self.min_g = [1.0; 2];
+        self.clamp.fill(1.0);
         for (xl, xr) in l.iter_mut().zip(r.iter_mut()) {
             let (pos, hpos) = (self.pos, self.hpos);
             *xl = safe_clamp(self.ch[0].push_signal(finite_or_zero(*xl), pos, hpos), 1.0);
@@ -280,23 +295,39 @@ impl Limiter {
         }
     }
 
-    /// Realtime-safe: no allocation, no locks.
+    /// Realtime-safe: no allocation, no locks. A NaN ceiling counts as the absolute ceiling.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32], ceiling_dbfs: f64) {
-        debug_assert_eq!(l.len(), r.len());
         let cd = ceiling_dbfs.min(ABSOLUTE_CEILING_DBFS);
         let c = 10f64.powf(cd / 20.0) as f32;
-        self.shared.c_guard = 10f64.powf((cd - TP_GUARD_DB) / 20.0) as f32;
-        self.shared.k0 = self.shared.c_guard * 10f32.powf(-(KNEE_DB as f32) / 40.0);
+        let guard = 10f64.powf((cd - TP_GUARD_DB) / 20.0) as f32;
+        self.run(l, r, c, guard);
+    }
+
+    /// No ceiling: the gain releases to unity from wherever it is, the output is only clamped
+    /// at 0 dBFS. Same latency and state as `process`, so switching between them is seamless.
+    pub fn process_released(&mut self, l: &mut [f32], r: &mut [f32]) {
+        self.run(l, r, 1.0, f32::INFINITY);
+    }
+
+    fn run(&mut self, l: &mut [f32], r: &mut [f32], c: f32, guard: f32) {
+        debug_assert_eq!(l.len(), r.len());
+        self.shared.c_guard = guard;
+        self.shared.k0 = guard * 10f32.powf(-(KNEE_DB as f32) / 40.0);
+        let len = self.clamp.len();
         let mut min_g = [1.0f32; 2];
         for (xl, xr) in l.iter_mut().zip(r.iter_mut()) {
             let (pos, hpos, rpos, t) = (self.pos, self.hpos, self.rpos, self.t);
+            // The gain computed now is for sample t - TP_DELAY; its clamp goes with it. The
+            // slot after `pos` is the sample leaving the delay line now.
+            self.clamp[(pos + len - TP_DELAY) % len] = c;
+            let out_c = self.clamp[if pos + 1 == len { 0 } else { pos + 1 }];
             for (k, x) in [xl, xr].into_iter().enumerate() {
                 // Non-finite input is replaced by silence so it cannot poison state.
                 let ch = &mut self.ch[k];
                 let d = ch.push_signal(finite_or_zero(*x), pos, hpos);
                 let g = ch.update_gain(t, hpos, rpos, &self.shared);
                 min_g[k] = min_g[k].min(g);
-                *x = safe_clamp(d * g, c);
+                *x = safe_clamp(d * g, out_c);
             }
             self.advance();
         }

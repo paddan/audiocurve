@@ -2,7 +2,8 @@ import AudioToolbox
 import AudioCurveCore
 
 public enum ParamAddress: AUParameterAddress {
-    case strength = 0, mpo = 1, outputGain = 2, mode = 3, compression = 4, limiter = 5, inputGain = 6, tone = 7
+    case strength = 0, mpo = 1, outputGain = 2, mode = 3, compression = 4, limiter = 5, inputGain = 6, tone = 7,
+         softenS = 8
 
     var identifier: String {
         switch self {
@@ -14,16 +15,14 @@ public enum ParamAddress: AUParameterAddress {
         case .limiter: "limiter"
         case .inputGain: "inputGain"
         case .tone: "tone"
+        case .softenS: "softenS"
         }
     }
 
-    /// One of the five level controls remembered per output (`LevelSettings`).
-    var isLevel: Bool {
-        switch self {
-        case .strength, .inputGain, .outputGain, .tone, .mpo: true
-        case .mode, .compression, .limiter: false
-        }
-    }
+    /// One of the level controls remembered per output (`LevelSettings`).
+    static var levels: [ParamAddress] { [.strength, .inputGain, .outputGain, .tone, .mpo, .softenS] }
+
+    var isLevel: Bool { Self.levels.contains(self) }
 }
 
 /// Plain values behind the parameter tree. Strength is a percentage (0...100).
@@ -38,6 +37,8 @@ struct ParamValues: Sendable {
     var inputGain: Double = 0
     /// Clear to Warm, a percentage (0...100). Absent in 2.0 states, so it stays 0 there.
     var tone: Double = 0
+    /// Softens S sounds in speech, a percentage (0...100). Absent in older states, so it stays 0 there.
+    var softenS: Double = 0
 
     subscript(a: ParamAddress) -> Double {
         get {
@@ -50,6 +51,7 @@ struct ParamValues: Sendable {
             case .limiter: Double(limiter)
             case .inputGain: inputGain
             case .tone: tone
+            case .softenS: softenS
             }
         }
         set {
@@ -62,13 +64,15 @@ struct ParamValues: Sendable {
             case .limiter: limiter = newValue >= 0.5 ? 1 : 0
             case .inputGain: inputGain = newValue
             case .tone: tone = newValue
+            case .softenS: softenS = newValue
             }
         }
     }
 
     /// The level controls remembered per output; strength and tone stay percentages.
     var levels: LevelSettings {
-        LevelSettings(strength: strength, inputGainDB: inputGain, outputGainDB: outputGain, tone: tone, mpoDBFS: mpo)
+        LevelSettings(strength: strength, inputGainDB: inputGain, outputGainDB: outputGain, tone: tone, mpoDBFS: mpo,
+                      softenS: softenS)
     }
 
     mutating func apply(_ l: LevelSettings) {
@@ -77,6 +81,7 @@ struct ParamValues: Sendable {
         outputGain = l.outputGainDB
         tone = l.tone
         mpo = l.mpoDBFS
+        softenS = l.softenS
     }
 }
 
@@ -95,6 +100,12 @@ enum Parameters {
             unitName: nil, flags: [.flag_IsReadable, .flag_IsWritable], valueStrings: nil,
             dependentParameters: nil)
         tone.value = AUValue(d.tone)
+        let softenS = AUParameterTree.createParameter(
+            withIdentifier: ParamAddress.softenS.identifier, name: String(localized: "Soften S", comment: "Slider and parameter name: softens S sounds in speech"),
+            address: ParamAddress.softenS.rawValue, min: 0, max: 100, unit: .percent,
+            unitName: nil, flags: [.flag_IsReadable, .flag_IsWritable], valueStrings: nil,
+            dependentParameters: nil)
+        softenS.value = AUValue(d.softenS)
         let mpo = AUParameterTree.createParameter(
             withIdentifier: ParamAddress.mpo.identifier, name: String(localized: "Maximum output", comment: "Parameter name: MPO, the output ceiling in dBFS"),
             address: ParamAddress.mpo.rawValue, min: -20, max: -1, unit: .decibels,
@@ -134,6 +145,6 @@ enum Parameters {
             unitName: nil, flags: [.flag_IsReadable, .flag_IsWritable], valueStrings: nil,
             dependentParameters: nil)
         limiter.value = AUValue(d.limiter)
-        return AUParameterTree.createTree(withChildren: [strength, tone, mpo, gain, mode, compression, limiter, input])
+        return AUParameterTree.createTree(withChildren: [strength, tone, mpo, gain, mode, compression, limiter, input, softenS])
     }
 }

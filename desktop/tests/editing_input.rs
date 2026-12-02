@@ -331,6 +331,35 @@ fn trim_drag_is_clamped_to_20() {
 }
 
 #[test]
+fn band_compression_edits_the_selected_bar_on_the_ears_shown() {
+    let (_d, mut e) = editor();
+    e.pane = Pane::Gain;
+    let now = Instant::now();
+    let of = |e: &Editor| {
+        let p = e.profile.as_ref().unwrap();
+        (p.compression(Ear::Left)[9], p.compression(Ear::Right)[9])
+    };
+    e.set_band_compression(50.0, now); // nothing selected
+    assert_eq!(of(&e), (0.0, 0.0));
+    assert_eq!(e.band_compression(), None);
+    e.trim_selection = Some(TrimSelection {
+        ear: Ear::Right,
+        band: 9,
+    });
+    e.set_band_compression(50.0, now);
+    assert_eq!(of(&e), (50.0, 50.0), "both ears are shown");
+    assert_eq!(e.band_compression(), Some(50.0));
+    e.set_gain_ears(GainEars::Left);
+    e.set_band_compression(-30.0, now);
+    assert_eq!(of(&e), (-30.0, 50.0), "only the ear shown");
+    e.set_band_compression(500.0, now);
+    assert_eq!(of(&e).0, 100.0);
+    // Deleting the trim keeps the compression.
+    key(&mut e, Key::Delete, false);
+    assert_eq!(of(&e).0, 100.0);
+}
+
+#[test]
 fn trim_keys_and_double_click_reset() {
     let (_d, mut e) = editor();
     e.pane = Pane::Gain;

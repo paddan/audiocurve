@@ -167,6 +167,7 @@ fn output_change_loads_the_assigned_profile_and_levels() {
         output_gain_db: 2.0,
         tone: 10.0,
         mpo_dbfs: -6.0,
+        soften_s: 35.0,
     };
     let mut a = OutputAssignments::default();
     a.assign(&aids(), Some(b.id), Some(levels));
@@ -530,6 +531,7 @@ fn an_assigned_outputs_levels_win_over_the_kept_ones() {
         output_gain_db: 1.0,
         tone: 5.0,
         mpo_dbfs: -10.0,
+        soften_s: 15.0,
     };
     let mut a = OutputAssignments::default();
     a.assign(&airpods(), Some(p.id), Some(assigned));

@@ -4,6 +4,7 @@ pub mod bands;
 pub mod biquad;
 pub mod classifier;
 pub mod compressor;
+pub mod denormal;
 pub mod filterbank;
 pub mod kernel;
 pub mod limiter;
@@ -41,7 +42,7 @@ pub unsafe extern "C" fn ac_kernel_free(k: *mut Kernel) {
     }
 }
 
-/// Copies `*p`.
+/// Copies `*p` if it is valid (`Params::is_valid`); an invalid block is ignored whole.
 ///
 /// # Safety
 /// `k` must be null or valid, `p` null or point to a readable `Params`. Must be called from
@@ -50,6 +51,18 @@ pub unsafe extern "C" fn ac_kernel_free(k: *mut Kernel) {
 pub unsafe extern "C" fn ac_kernel_set_params(k: *mut Kernel, p: *const Params) {
     if let (Some(k), Some(p)) = (unsafe { k.as_ref() }, unsafe { p.as_ref() }) {
         k.set_params(p);
+    }
+}
+
+/// Host bypass on (non-zero) or off: the kernel crossfades to the input delayed by its
+/// latency, as for `active = 0`. Lock-free; any thread.
+///
+/// # Safety
+/// `k` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ac_kernel_set_bypass(k: *const Kernel, on: i32) {
+    if let Some(k) = unsafe { k.as_ref() } {
+        k.set_bypass(on != 0);
     }
 }
 
