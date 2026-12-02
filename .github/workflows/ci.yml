@@ -9,18 +9,24 @@ on:
 
 jobs:
   linux:
-    runs-on: ubuntu-22.04
+    # Debian 12 is the oldest base: its PipeWire (0.3.65) is the oldest the pipewire crate builds
+    # against (Ubuntu 22.04's 0.3.48 is too old), and its glibc (2.36) the one packages link to.
+    runs-on: ubuntu-latest
+    container: debian:12
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-
       - name: System packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libpipewire-0.3-dev clang
+          apt-get update
+          apt-get install -y curl ca-certificates git build-essential pkg-config clang \
+            libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libpipewire-0.3-dev
+
+      - uses: actions/checkout@v4
 
       - name: Toolchain
-        run: rustup update stable && rustup default stable
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Test
         run: |

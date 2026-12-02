@@ -149,7 +149,7 @@ Some strings in `desktop/strings/Localizable.xcstrings` name the Mac or macOS: "
 
 **Step 1:**
 - x86_64 first (our call; aarch64 can follow when someone asks).
-- Built on the oldest supported base (Ubuntu 22.04) so the glibc works on all target distros.
+- Built on the oldest supported base so the glibc works on all target distros: Debian 12 (glibc 2.36, PipeWire 0.3.65). Ubuntu 22.04 was the first choice, but its PipeWire 0.3.48 is too old for the `pipewire` crate (found 2026-12-02), and it plays through PulseAudio by default anyway.
 - AppImage, .deb (`cargo-deb`) and .rpm (`cargo-generate-rpm`); the .deb and .rpm depend on `libpipewire-0.3`.
 - A `.desktop` file, hicolor icons and an AppStream metainfo file (needed for Flathub later anyway).
 - `release.yml` gets a Linux job that attaches these to the same release as the macOS zip.
