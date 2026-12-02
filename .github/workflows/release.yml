@@ -1,9 +1,11 @@
 name: Release
 
-# Builds AudioCurve.app (the Rust app, with the AUv3 extension inside) with `make`, runs the
-# tests and publishes a downloadable zip as a GitHub release.
+# Builds AudioCurve.app (the Rust app, with the AUv3 extension inside) with `make`, and the
+# Linux AppImage, .deb and .rpm on Debian 12 with scripts/package-linux.sh, runs the tests,
+# installs the Linux packages on the target distributions, and publishes everything as one
+# GitHub release.
 # - Push a tag like `v1.2.0` to publish a release for it.
-# - Run the workflow manually to get the zip as a build artifact without publishing.
+# - Run the workflow manually to get the files as build artifacts without publishing.
 #
 # Signing: ad hoc by default. If the Developer ID secrets below are set, the app is signed
 # with Developer ID and the hardened runtime, notarized and stapled instead.
@@ -22,7 +24,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  macos:
     # macOS 27 SDK and Rust are preinstalled on this image.
     runs-on: xcode-27
     timeout-minutes: 45
@@ -98,13 +100,83 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.package.outputs.name }}
+          name: macos
           path: |
             build/out/${{ steps.package.outputs.name }}
             build/out/${{ steps.package.outputs.name }}.sha256
 
+  linux:
+    # Debian 12 is the oldest supported base (glibc 2.36, PipeWire 0.3.65).
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 45
+    steps:
+      - name: System packages
+        run: |
+          apt-get update
+          apt-get install -y curl ca-certificates git build-essential pkg-config clang file \
+            libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libpipewire-0.3-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/cargo" install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Test
+        run: |
+          (cd dsp && cargo test)
+          (cd core && cargo test)
+          (cd desktop && cargo test)
+
+      - name: Package
+        run: |
+          scripts/package-linux.sh "${{ steps.version.outputs.version }}"
+          cd build/linux && for f in *.AppImage *.deb *.rpm; do sha256sum "$f" > "$f.sha256"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            build/linux/*.AppImage*
+            build/linux/*.deb*
+            build/linux/*.rpm*
+
+  linux-smoke:
+    # Installs the packages in clean Debian 12, Ubuntu 24.04 and Fedora containers.
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: build/linux
+      - run: scripts/test-linux-packages.sh build/linux
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux, linux-smoke]
+    runs-on: ubuntu-latest
+    env:
+      HAS_DEVELOPER_ID: ${{ secrets.DEVELOPER_ID_P12 != '' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -113,7 +185,11 @@ jobs:
           else
             NOTE="Ad hoc signed (not notarized). After unzipping, run: xattr -dr com.apple.quarantine AudioCurve.app"
           fi
-          gh release create "$GITHUB_REF_NAME" \
-            "build/out/${{ steps.package.outputs.name }}" "build/out/${{ steps.package.outputs.name }}.sha256" \
-            --title "AudioCurve ${{ steps.version.outputs.version }}" \
-            --notes "Requires macOS 27 on Apple silicon. $NOTE See the README for setup."
+          v="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" out/* \
+            --title "AudioCurve $v" \
+            --notes "macOS: requires macOS 27 on Apple silicon. $NOTE
+
+          Linux: x86_64 with PipeWire (Debian 12, Ubuntu 24.04, Fedora 40 or newer): the .deb, the .rpm or the AppImage.
+
+          See the README for setup."
