@@ -3,6 +3,7 @@ name = "audiocurve-app"
 version = "0.1.0"
 edition = "2024"
 description = "AudioCurve egui app."
+homepage = "https://github.com/paddan/audiocurve"
 
 [lib]
 name = "audiocurve_app"
@@ -14,6 +15,48 @@ path = "src/main.rs"
 [[example]]
 name = "screenshots"
 required-features = ["screenshots"]
+
+# Linux packages (scripts/package-linux.sh). The version is passed on the command line.
+[package.metadata.deb]
+name = "audiocurve"
+maintainer = "Patrik Lindefors <19973950+paddan@users.noreply.github.com>"
+copyright = "2026 Patrik Lindefors"
+license-file = ["../LICENSE", "0"]
+extended-description = "Shapes everything the computer plays to your own audiogram, through PipeWire."
+# winit loads xkbcommon, Wayland and X11 at run time, so $auto cannot see them; desktops have
+# Wayland or X11, but xkbcommon is needed by both.
+depends = "$auto, libpipewire-0.3-0, libxkbcommon0"
+section = "sound"
+priority = "optional"
+assets = [
+    ["target/release/audiocurve", "usr/bin/", "755"],
+    ["../packaging/linux/se.lindefors.audiocurve.desktop", "usr/share/applications/", "644"],
+    ["../packaging/linux/se.lindefors.audiocurve.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../packaging/linux/icons/hicolor/16x16/apps/se.lindefors.audiocurve.png", "usr/share/icons/hicolor/16x16/apps/", "644"],
+    ["../packaging/linux/icons/hicolor/32x32/apps/se.lindefors.audiocurve.png", "usr/share/icons/hicolor/32x32/apps/", "644"],
+    ["../packaging/linux/icons/hicolor/64x64/apps/se.lindefors.audiocurve.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
+    ["../packaging/linux/icons/hicolor/128x128/apps/se.lindefors.audiocurve.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+    ["../packaging/linux/icons/hicolor/256x256/apps/se.lindefors.audiocurve.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["../packaging/linux/icons/hicolor/512x512/apps/se.lindefors.audiocurve.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "audiocurve"
+summary = "Hearing compensation for all sound on the computer"
+license = "MIT"
+url = "https://github.com/paddan/audiocurve"
+auto-req = "auto"
+assets = [
+    { source = "target/release/audiocurve", dest = "/usr/bin/audiocurve", mode = "755" },
+    { source = "../packaging/linux/se.lindefors.audiocurve.desktop", dest = "/usr/share/applications/se.lindefors.audiocurve.desktop", mode = "644" },
+    { source = "../packaging/linux/se.lindefors.audiocurve.metainfo.xml", dest = "/usr/share/metainfo/se.lindefors.audiocurve.metainfo.xml", mode = "644" },
+    { source = "../packaging/linux/icons/hicolor/*/apps/se.lindefors.audiocurve.png", dest = "/usr/share/icons/hicolor/", mode = "644" },
+    { source = "../LICENSE", dest = "/usr/share/licenses/audiocurve/LICENSE", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+pipewire-libs = "*"
+libxkbcommon = "*"
 
 [features]
 # `screenshots::render_all`, for the screenshots example and its test. Off in the app binary.
