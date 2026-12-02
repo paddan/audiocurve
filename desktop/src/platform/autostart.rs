@@ -28,7 +28,7 @@ pub fn desktop_entry(exe: &Path) -> String {
          Name=AudioCurve\n\
          Comment=Hearing compensation for all sound on the computer\n\
          Exec=\"{quoted}\" --login-item\n\
-         Icon=audiocurve\n\
+         Icon=se.lindefors.audiocurve\n\
          Terminal=false\n\
          NoDisplay=true\n\
          X-GNOME-Autostart-enabled=true\n"

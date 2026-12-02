@@ -22,4 +22,6 @@ fn the_entry_starts_hidden_with_the_quoted_binary() {
     assert!(e.contains("\nExec=\"/opt/Audio Curve/audiocurve\" --login-item\n"));
     assert!(e.contains("\nType=Application\n") && e.contains("\nName=AudioCurve\n"));
     assert!(e.contains("\nX-GNOME-Autostart-enabled=true\n") && e.contains("\nNoDisplay=true\n"));
+    // The installed icon's name, the app id (packaging/linux/).
+    assert!(e.contains("\nIcon=se.lindefors.audiocurve\n"), "{e}");
 }

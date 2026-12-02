@@ -19,9 +19,13 @@ jobs:
         run: |
           apt-get update
           apt-get install -y curl ca-certificates git build-essential pkg-config clang \
-            libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libpipewire-0.3-dev
+            libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libpipewire-0.3-dev \
+            desktop-file-utils appstream file
 
       - uses: actions/checkout@v4
+
+      - name: Desktop identity
+        run: scripts/check-linux-identity.sh
 
       - name: Toolchain
         run: |

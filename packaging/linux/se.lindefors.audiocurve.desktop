@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AudioCurve
+GenericName=Hearing compensation
+Comment=Hearing compensation for all sound on the computer
+Exec=audiocurve
+Icon=se.lindefors.audiocurve
+Terminal=false
+Categories=AudioVideo;Audio;Accessibility;
+Keywords=hearing;audiogram;equalizer;hearing aid;
+StartupWMClass=se.lindefors.audiocurve
