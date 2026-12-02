@@ -9,7 +9,7 @@
 
 Hearing compensation for everything your Mac plays. AudioCurve shapes sound to your own audiogram, much like the headphone accommodations on iPhone with AirPods, but for any app and any output device. It runs in the background from the menu bar, or as an ordinary app, and needs no other software; the same processing is also available as an Audio Unit (AUv3) effect for other audio apps.
 
-**[⬇ Download the latest release](https://github.com/paddan/audiocurve/releases/latest)** · macOS 27 · Apple silicon
+**[⬇ Download the latest release](https://github.com/paddan/audiocurve/releases/latest)** · macOS 27 on Apple silicon · Linux x86_64 with PipeWire
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/audiogram-dark.png">
@@ -20,6 +20,8 @@ Hearing compensation for everything your Mac plays. AudioCurve shapes sound to y
 
 ## Download
 
+### macOS
+
 Requires macOS 27 on Apple silicon. Older versions are on the [Releases page](https://github.com/paddan/audiocurve/releases).
 
 1. Download `AudioCurve-<version>-macos-arm64.zip` and unzip it.
@@ -29,6 +31,27 @@ Requires macOS 27 on Apple silicon. Older versions are on the [Releases page](ht
    xattr -dr com.apple.quarantine /Applications/AudioCurve.app
    ```
 4. Open `AudioCurve.app`. Its window opens, and it appears as an ear in the menu bar. The first time it processes sound, macOS asks for permission to record system audio: allow it, or AudioCurve cannot hear what your Mac plays.
+
+### Linux
+
+Requires an x86_64 Linux with PipeWire as the sound server (Debian 12, Ubuntu 24.04, Fedora 40 or newer, and most current distributions) and a system tray: KDE Plasma, or GNOME with the AppIndicator extension (Ubuntu has it). Each release has three files; pick one:
+
+- **Debian, Ubuntu, Mint:** `audiocurve_<version>_amd64.deb`
+  ```bash
+  sudo apt install ./audiocurve_*_amd64.deb
+  ```
+- **Fedora, openSUSE:** `audiocurve-<version>-1.x86_64.rpm`
+  ```bash
+  sudo dnf install ./audiocurve-*.x86_64.rpm
+  ```
+- **Any distribution:** `AudioCurve-<version>-x86_64.AppImage`
+  ```bash
+  chmod +x AudioCurve-*-x86_64.AppImage
+  ./AudioCurve-*-x86_64.AppImage
+  ```
+  AppImages need FUSE 2. Ubuntu 24.04 does not have it by default: install it with `sudo apt install libfuse2t64`, or start the AppImage with `--appimage-extract-and-run`. **Launch at login** points at the AppImage file, so leave it where it is.
+
+Start AudioCurve from the application menu. Your profiles are kept in your home directory, so uninstalling or upgrading keeps them.
 
 Releases are built by the [Release workflow](.github/workflows/release.yml) whenever a `v*` tag is pushed.
 

@@ -235,4 +235,13 @@ leftover `audiocurve` node.
 - [ ] Launch at login: tick **Launch at login**, log out and in; AudioCurve starts without its window, and the ear appears within a few seconds.
 - [ ] X11: run under X11 (on GNOME without an Xorg session: `env -u WAYLAND_DISPLAY DISPLAY=:0 ./target/release/audiocurve`); the window shows, closes to the tray and comes back.
 
+### Linux packages
+
+With the files of a release (or `make linux-packages` in a Debian 12 container):
+
+- [ ] The .deb (`sudo apt install ./audiocurve_*.deb`): AudioCurve is in the application menu with its icon, starts from there, and the window's icon in the dock or task bar is AudioCurve's, not a generic one.
+- [ ] The .rpm on Fedora: the same.
+- [ ] The AppImage: starts after `chmod +x`. Tick **Launch at login**: `~/.config/autostart/audiocurve.desktop` has `Exec="<path to the .AppImage>" --login-item`, and after logging out and in the ear appears.
+- [ ] Uninstalling (`sudo apt remove audiocurve`) and installing again keeps the profiles.
+
 Known: apps set to play to a specific device bypass AudioCurve. Checked on Ubuntu 26.04 (GNOME, Wayland and XWayland); KDE, Bluetooth headsets and a card with speakers and headphones on one device are still to check.
