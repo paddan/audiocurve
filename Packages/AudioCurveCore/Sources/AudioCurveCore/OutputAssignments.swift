@@ -7,8 +7,22 @@ public struct LevelSettings: Codable, Equatable, Sendable {
     public var outputGainDB: Double
     public var tone: Double
     public var mpoDBFS: Double
+    /// "Soften S", percent. Absent in older files.
+    public var softenS: Double
 
-    public init(strength: Double, inputGainDB: Double, outputGainDB: Double, tone: Double, mpoDBFS: Double) {
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        strength = try c.decode(Double.self, forKey: .strength)
+        inputGainDB = try c.decode(Double.self, forKey: .inputGainDB)
+        outputGainDB = try c.decode(Double.self, forKey: .outputGainDB)
+        tone = try c.decode(Double.self, forKey: .tone)
+        mpoDBFS = try c.decode(Double.self, forKey: .mpoDBFS)
+        softenS = try c.decodeIfPresent(Double.self, forKey: .softenS) ?? 0
+    }
+
+    public init(strength: Double, inputGainDB: Double, outputGainDB: Double, tone: Double, mpoDBFS: Double,
+                softenS: Double = 0) {
+        self.softenS = softenS
         self.strength = strength
         self.inputGainDB = inputGainDB
         self.outputGainDB = outputGainDB

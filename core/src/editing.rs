@@ -117,6 +117,14 @@ pub fn nudge_trim(p: &mut HearingProfile, ear: Ear, band: usize, delta: f64) {
     p.set_trim(ear, t);
 }
 
+/// Sets the band's compression adjustment (percent), clamped to ±100; NaN is ignored.
+pub fn set_compression(p: &mut HearingProfile, ear: Ear, band: usize, percent: f64) {
+    let mut c = p.compression(ear).to_vec();
+    let Some(v) = c.get_mut(band).filter(|_| !percent.is_nan()) else { return };
+    *v = percent.clamp(-100.0, 100.0);
+    p.set_compression(ear, c);
+}
+
 /// Sets the band's trim back to 0 dB.
 pub fn reset_trim(p: &mut HearingProfile, ear: Ear, band: usize) {
     let mut t = p.trim(ear).to_vec();

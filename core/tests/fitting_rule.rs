@@ -18,7 +18,7 @@ fn flat_audiogram(hl: f64) -> Audiogram {
 }
 
 fn uniform_profile(hl: f64) -> HearingProfile {
-    HearingProfile { left: flat_audiogram(hl), right: flat_audiogram(hl), left_trim_db: vec![0.0; 12], right_trim_db: vec![0.0; 12] }
+    HearingProfile { left: flat_audiogram(hl), right: flat_audiogram(hl), ..HearingProfile::flat() }
 }
 
 fn bands(p: &HearingProfile, ear: Ear, s: f64, rx: Prescription) -> [BandFitting; BAND_COUNT] {

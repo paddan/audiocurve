@@ -49,7 +49,6 @@ pub fn example_profile() -> HearingProfile {
     HearingProfile {
         left: audiogram_from(&EXAMPLE_LEFT),
         right: audiogram_from(&EXAMPLE_RIGHT),
-        left_trim_db: vec![0.0; 12],
-        right_trim_db: vec![0.0; 12],
+        ..HearingProfile::flat()
     }
 }

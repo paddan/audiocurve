@@ -47,6 +47,8 @@ pub enum ProfileValidationError {
     ThresholdOutOfRange { ear: Ear, frequency_hz: f64 },
     WrongTrimCount(Ear),
     TrimOutOfRange { ear: Ear, band: usize },
+    WrongCompressionCount(Ear),
+    CompressionOutOfRange { ear: Ear, band: usize },
 }
 
 impl std::fmt::Display for ProfileValidationError {
@@ -57,13 +59,27 @@ impl std::fmt::Display for ProfileValidationError {
 
 impl std::error::Error for ProfileValidationError {}
 
-/// Both ears' audiograms and a per-band trim in dB (12 values, ±20).
+/// Both ears' audiograms, a per-band trim in dB (12 values, ±20) and a per-band adjustment of
+/// the speech compression in percent (12 values, ±100; see `fitting::bands_softened`).
+/// The adjustment is left out of saved files while it is 0 everywhere, as in older versions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HearingProfile {
     pub left: Audiogram,
     pub right: Audiogram,
     pub left_trim_db: Vec<f64>,
     pub right_trim_db: Vec<f64>,
+    #[serde(default = "zeros", skip_serializing_if = "all_zero")]
+    pub left_compression: Vec<f64>,
+    #[serde(default = "zeros", skip_serializing_if = "all_zero")]
+    pub right_compression: Vec<f64>,
+}
+
+fn zeros() -> Vec<f64> {
+    vec![0.0; BAND_COUNT]
+}
+
+fn all_zero(v: &[f64]) -> bool {
+    v.len() == BAND_COUNT && v.iter().all(|&x| x == 0.0)
 }
 
 impl HearingProfile {
@@ -75,7 +91,14 @@ impl HearingProfile {
                 .map(|&f| AudiogramPoint { frequency_hz: f, threshold_db_hl: 0.0 })
                 .collect(),
         };
-        Self { left: a.clone(), right: a, left_trim_db: vec![0.0; BAND_COUNT], right_trim_db: vec![0.0; BAND_COUNT] }
+        Self {
+            left: a.clone(),
+            right: a,
+            left_trim_db: zeros(),
+            right_trim_db: zeros(),
+            left_compression: zeros(),
+            right_compression: zeros(),
+        }
     }
 
     pub fn audiogram(&self, ear: Ear) -> &Audiogram {
@@ -106,9 +129,36 @@ impl HearingProfile {
         }
     }
 
+    pub fn compression(&self, ear: Ear) -> &[f64] {
+        match ear {
+            Ear::Left => &self.left_compression,
+            Ear::Right => &self.right_compression,
+        }
+    }
+
+    pub fn set_compression(&mut self, ear: Ear, c: Vec<f64>) {
+        match ear {
+            Ear::Left => self.left_compression = c,
+            Ear::Right => self.right_compression = c,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ProfileValidationError> {
         validate_ear(&self.left, &self.left_trim_db, Ear::Left)?;
-        validate_ear(&self.right, &self.right_trim_db, Ear::Right)
+        validate_ear(&self.right, &self.right_trim_db, Ear::Right)?;
+        validate_compression(&self.left_compression, Ear::Left)?;
+        validate_compression(&self.right_compression, Ear::Right)
+    }
+}
+
+fn validate_compression(c: &[f64], ear: Ear) -> Result<(), ProfileValidationError> {
+    use ProfileValidationError as E;
+    if c.len() != BAND_COUNT {
+        return Err(E::WrongCompressionCount(ear));
+    }
+    match c.iter().position(|v| !(-100.0..=100.0).contains(v)) {
+        Some(band) => Err(E::CompressionOutOfRange { ear, band }),
+        None => Ok(()),
     }
 }
 

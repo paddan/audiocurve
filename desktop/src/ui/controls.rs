@@ -145,6 +145,18 @@ fn sliders(ui: &mut Ui, m: &mut AppModel) {
     });
     slider(
         ui,
+        &tr("Soften S"),
+        &mut l.soften_s,
+        0.0..=100.0,
+        1.0,
+        0.0,
+        percent,
+    )
+    .on_hover_text(tr(
+        "Softens S sounds in speech. Softer consonants and music are kept. Each band can be adjusted in the Gain view.",
+    ));
+    slider(
+        ui,
         &tr("Input level"),
         &mut l.input_gain_db,
         INPUT_GAIN_RANGE,

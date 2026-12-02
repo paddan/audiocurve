@@ -1,5 +1,5 @@
 //! The gain chart (Swift `GainView`): per band and ear a bar of the soft-input gain of the
-//! fitting in effect, a dashed marker for the loud-input gain, and ticks for the speech (solid)
+//! fitting in effect, a dot for the medium-input and a dashed marker for the loud-input gain, and ticks for the speech (solid)
 //! and music (dotted) prescriptions. Dragging a bar trims it; a double click resets the trim.
 
 use std::ops::RangeInclusive;
@@ -9,9 +9,11 @@ use audiocurve_core::fitting::{self, CompressionMode, Prescription};
 use audiocurve_core::profile::{Ear, HearingProfile};
 use audiocurve_core::{BAND_COUNT, CENTERS};
 use audiocurve_dsp::BandFitting;
-use egui::{Align2, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{
+    Align2, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+};
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::model::app::AppModel;
 use crate::model::editing_input::{DragTarget, fmt};
 use crate::model::levels::Levels;
@@ -19,18 +21,34 @@ use crate::ui::audiogram::handle_input;
 use crate::ui::geometry::GainGeometry;
 use crate::ui::theme;
 use crate::ui::widgets::{
-    dashed_hline, hline, paint_card, paint_pill, primary, secondary, tick_font,
+    dashed_hline, hline, labeled_slider, paint_card, paint_pill, primary, secondary, tick_font,
 };
 
 type Bands = [BandFitting; BAND_COUNT];
 
 /// Both prescriptions for one ear, from the same profile and levels.
 fn fittings(p: &HearingProfile, ear: Ear, l: &Levels) -> (Bands, Bands) {
-    let (s, t) = (l.strength / 100.0, l.tone / 100.0);
+    let (s, t, soften) = (l.strength / 100.0, l.tone / 100.0, l.soften_s / 100.0);
     (
-        fitting::bands(p, ear, s, t, Prescription::Speech),
-        fitting::bands(p, ear, s, t, Prescription::Music),
+        fitting::bands_softened(p, ear, s, t, soften, Prescription::Speech),
+        fitting::bands_softened(p, ear, s, t, soften, Prescription::Music),
     )
+}
+
+/// The input level (dBFS in a band) of the medium gain marker, about that of an /s/ in speech.
+const MEDIUM_DBFS: f64 = -45.0;
+
+/// The gain at `MEDIUM_DBFS` of the fitting in effect, per band.
+fn medium_gain(both: &(Bands, Bands), mode: CompressionMode, speech: f64) -> [f64; BAND_COUNT] {
+    let w = match mode {
+        CompressionMode::Speech => 1.0,
+        CompressionMode::Music => 0.0,
+        CompressionMode::Auto => speech.clamp(0.0, 1.0),
+    };
+    std::array::from_fn(|i| {
+        w * fitting::gain_db(&both.0[i], MEDIUM_DBFS)
+            + (1.0 - w) * fitting::gain_db(&both.1[i], MEDIUM_DBFS)
+    })
 }
 
 /// The fitting in effect: the chosen prescription, or in Auto the classifier-weighted blend.
@@ -133,6 +151,7 @@ pub fn show(ui: &mut Ui, m: &mut AppModel, now: Instant) {
         let color = theme::ear_color(ear);
         let ((speech_rx, music_rx), effect) = &fits[ear_index(ear)];
         let trims = profile.trim(ear);
+        let medium = medium_gain(&fits[ear_index(ear)].0, levels.mode, speech);
         for band in 0..BAND_COUNT {
             let r = bar(ear, band, effect[band].gain_soft_db);
             let trimmed = trims.get(band).is_some_and(|t| *t != 0.0);
@@ -151,6 +170,8 @@ pub fn show(ui: &mut Ui, m: &mut AppModel, now: Instant) {
                 3.0,
                 2.0,
             );
+            // Gain for medium input: a dot.
+            p.circle_filled(pos2(r.center().x, y(medium[band])), 2.5, primary(v, 0.85));
             // Soft gain of each prescription: speech solid, music dotted.
             let s = Stroke::new(1.5, tick);
             hline(
@@ -192,6 +213,31 @@ pub fn show(ui: &mut Ui, m: &mut AppModel, now: Instant) {
             bounds,
             theme::ear_color(t.ear),
         );
+    }
+}
+
+/// The row under the legend: how early the selected band reaches its loud gain in speech, for
+/// the ears shown. A double click sets it back to 0.
+pub fn band_compression(ui: &mut Ui, m: &mut AppModel, now: Instant) {
+    let (Some(t), Some(value)) = (m.editor.trim_selection, m.editor.band_compression()) else {
+        let c = secondary(ui.visuals());
+        ui.label(
+            RichText::new(tr("Click a band to adjust its compression"))
+                .size(13.0)
+                .color(c),
+        );
+        return;
+    };
+    let label = trf("Compression, %@", &[&fmt::freq(CENTERS[t.band])]);
+    let text = format!("{} %", fmt::signed(value));
+    let mut v = value;
+    let r = labeled_slider(ui, &label, &mut v, -100.0..=100.0, &text).on_hover_text(tr(
+        "Speech only. Higher: medium sounds in the band are amplified less, down to the gain for loud sounds. Lower: takes back Soften S in the band.",
+    ));
+    if r.double_clicked() {
+        m.editor.set_band_compression(0.0, now);
+    } else if r.changed() {
+        m.editor.set_band_compression(v.round(), now);
     }
 }
 

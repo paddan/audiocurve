@@ -1,0 +1,12 @@
+[
+  { "f": 6000, "hl": 60,  "softenS": 0,   "adjust": 0,    "soft": 36, "loud": 15,   "cr": 1.5385, "gain45": 30.75,   "gain20": 22 },
+  { "f": 6000, "hl": 60,  "softenS": 50,  "adjust": 0,    "soft": 36, "loud": 15,   "cr": 3.3333, "gain45": 25.5,    "gain20": 15 },
+  { "f": 6000, "hl": 60,  "softenS": 75,  "adjust": 0,    "soft": 36, "loud": 15,   "cr": 8,      "gain45": 22.875,  "gain20": 15 },
+  { "f": 6000, "hl": 60,  "softenS": 100, "adjust": -100, "soft": 36, "loud": 15,   "cr": 1.5385, "gain45": 30.75,   "gain20": 22 },
+  { "f": 6000, "hl": 60,  "softenS": 25,  "adjust": 25,   "soft": 36, "loud": 15,   "cr": 3.3333, "gain45": 25.5,    "gain20": 15 },
+  { "f": 1000, "hl": 60,  "softenS": 0,   "adjust": 50,   "soft": 36, "loud": 15,   "cr": 3.3333, "gain45": 25.5,    "gain20": 15 },
+  { "f": 1000, "hl": 60,  "softenS": 0,   "adjust": -50,  "soft": 36, "loud": 15,   "cr": 1.5385, "gain45": 30.75,   "gain20": 22 },
+  { "f": 3000, "hl": 60,  "softenS": 100, "adjust": 0,    "soft": 36, "loud": 15,   "cr": 1.5385, "gain45": 30.75,   "gain20": 22 },
+  { "f": 4000, "hl": 120, "softenS": 100, "adjust": 0,    "soft": 54, "loud": 22.5, "cr": 10,     "gain45": 40.5,    "gain20": 22.5 },
+  { "f": 8000, "hl": 0,   "softenS": 100, "adjust": 100,  "soft": 0,  "loud": 0,    "cr": 1,      "gain45": 0,       "gain20": 0 }
+]

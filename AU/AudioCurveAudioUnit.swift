@@ -372,7 +372,7 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
             case .applyLevels(let l):
                 var v = ParamValues()
                 v.apply(l)
-                for a in [ParamAddress.strength, .inputGain, .outputGain, .tone, .mpo] {
+                for a in ParamAddress.levels {
                     setParameter(a, AUValue(v[a]))
                 }
             }
@@ -452,7 +452,8 @@ public final class AudioCurveAudioUnit: AUAudioUnit {
     private func recompute() {
         let active = isProcessingActive
         lock.lock(); defer { lock.unlock() }
-        let p = FittingRule.params(profile: _profile, strength: model.strength / 100, tone: model.tone / 100, mpoDBFS: model.mpo,
+        let p = FittingRule.params(profile: _profile, strength: model.strength / 100, tone: model.tone / 100,
+                                   softenS: model.softenS / 100, mpoDBFS: model.mpo,
                                    outputGainDB: model.outputGain,
                                    mode: CompressionMode(rawValue: model.mode) ?? .auto,
                                    compression: model.compression != 0, limiter: model.limiter != 0,

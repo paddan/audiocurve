@@ -26,6 +26,10 @@ struct ControlsPanel: View {
                       minimumLabel: "Clear", maximumLabel: "Warm") {
                 Fmt.percent($0)
             }
+            SliderRow(title: "Soften S", value: binding(.softenS), range: 0...100, step: 1, defaultValue: 0) {
+                Fmt.percent($0)
+            }
+            .help(Text("Softens S sounds in speech. Softer consonants and music are kept. Each band can be adjusted in the Gain view."))
             SliderRow(title: "Input level", value: binding(.inputGain), range: -30...12, step: 0.5, defaultValue: 0) {
                 "\(Fmt.signed($0)) dB"
             }
@@ -89,6 +93,7 @@ struct ControlsPanel: View {
                 switch a {
                 case .strength: vm.strength
                 case .tone: vm.tone
+                case .softenS: vm.softenS
                 case .mpo: vm.mpo
                 case .outputGain: vm.outputGain
                 case .mode: Double(vm.mode.rawValue)
@@ -222,7 +227,7 @@ private struct MetersBlock: View {
     }
 }
 
-private struct SliderRow: View {
+struct SliderRow: View {
     let title: LocalizedStringKey
     @Binding var value: Double
     let range: ClosedRange<Double>

@@ -19,7 +19,7 @@ fn ids() -> Ids {
     Ids { a: Uuid::new_v4(), b: Uuid::new_v4() }
 }
 
-const LV: LevelSettings = LevelSettings { strength: 0.8, input_gain_db: 1.0, output_gain_db: -2.0, tone: 0.1, mpo_dbfs: -6.0 };
+const LV: LevelSettings = LevelSettings { strength: 0.8, input_gain_db: 1.0, output_gain_db: -2.0, tone: 0.1, mpo_dbfs: -6.0, soften_s: 25.0 };
 
 fn edited() -> HearingProfile {
     example_profile()

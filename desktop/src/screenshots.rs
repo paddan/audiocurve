@@ -19,7 +19,7 @@ use crate::platform::fake::{FakeControl, fake};
 use crate::ui::{main_window, theme};
 
 /// The window's default size; at 2× the images are 1800 px wide.
-const SIZE: Vec2 = Vec2::new(900.0, 720.0);
+const SIZE: Vec2 = Vec2::new(900.0, 770.0);
 const SCALE: f32 = 2.0;
 /// The simulated listener hears every tone at or above this level.
 const LISTENER_THRESHOLD_HL: f64 = 35.0;
@@ -242,8 +242,7 @@ fn example_profile() -> HearingProfile {
     HearingProfile {
         left: audiogram_from(&EXAMPLE_LEFT),
         right: audiogram_from(&EXAMPLE_RIGHT),
-        left_trim_db: vec![0.0; 12],
-        right_trim_db: vec![0.0; 12],
+        ..HearingProfile::flat()
     }
 }
 
