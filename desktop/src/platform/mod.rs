@@ -1,8 +1,15 @@
 //! Everything platform-specific, behind traits. The model and UI only see these.
 
+pub mod autostart;
+pub mod events;
 pub mod fake;
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod output_identity;
+pub mod sink_policy;
+pub mod tone_guard;
 
 use std::collections::BTreeMap;
 
@@ -87,9 +94,24 @@ pub trait Tray {
     fn set_icon(&mut self, icon: TrayIconState);
     /// The menu items clicked since the last call.
     fn poll_actions(&mut self) -> Vec<MenuAction>;
+    /// The desktop can show the icon now. On Linux it can stop or start being able to at any
+    /// time (a StatusNotifier host comes and goes); elsewhere it always can.
+    fn is_available(&self) -> bool {
+        true
+    }
+}
+
+/// How the user-visible text names the computer and the menu bar item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wording {
+    /// "your Mac", "menu bar", "app icon".
+    Mac,
+    /// "your computer", "system tray", "application menu".
+    Linux,
 }
 
 pub struct Platform {
+    pub wording: Wording,
     pub audio: Box<dyn Audio>,
     pub volume: Box<dyn Volume>,
     pub tone: Box<dyn TestTone>,

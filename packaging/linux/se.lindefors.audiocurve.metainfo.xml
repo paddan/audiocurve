@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>se.lindefors.audiocurve</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>AudioCurve</name>
+  <summary>Hearing compensation for all sound on the computer</summary>
+  <developer id="se.lindefors">
+    <name>Patrik Lindefors</name>
+  </developer>
+  <description>
+    <p>
+      AudioCurve shapes everything the computer plays to your own audiogram, for any app and any
+      output device. Each ear gets a 12-band prescription with separate fittings for speech and
+      music, a maximum output level, and a built-in hearing test.
+    </p>
+    <p>
+      It runs in the background from the system tray and needs PipeWire as the sound server.
+      AudioCurve is a hobby project: it is not a medical device and does not replace an audiologist.
+    </p>
+  </description>
+  <launchable type="desktop-id">se.lindefors.audiocurve.desktop</launchable>
+  <url type="homepage">https://github.com/paddan/audiocurve</url>
+  <url type="bugtracker">https://github.com/paddan/audiocurve/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Gain per band</caption>
+      <image>https://raw.githubusercontent.com/paddan/audiocurve/master/docs/screenshots/gain-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Audiogram editor</caption>
+      <image>https://raw.githubusercontent.com/paddan/audiocurve/master/docs/screenshots/audiogram-light.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>audiocurve</binary>
+  </provides>
+  <releases>
+    <release version="2.2.0" date="2026-11-18"/>
+  </releases>
+</component>

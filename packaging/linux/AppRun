@@ -1,0 +1,5 @@
+#!/bin/sh
+# The AppImage's entry point: the app binary inside the mounted image. Launch at login uses
+# $APPIMAGE (the .AppImage file itself), which the AppImage runtime sets.
+HERE=$(dirname "$(readlink -f "$0")")
+exec "$HERE/usr/bin/audiocurve" "$@"

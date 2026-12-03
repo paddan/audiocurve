@@ -14,37 +14,8 @@ use super::hal::{self, Listener};
 use super::power::{self, PowerObservers};
 use super::route::{MacRouteBuilder, RouteSignal, RunningRoute};
 use crate::engine::SharedEngine;
+pub use crate::platform::events::{EventQueue, Waker};
 use crate::platform::{Audio, PlatformEvent};
-
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
-
-/// Platform events queued from any thread; `push` wakes the UI.
-#[derive(Clone)]
-pub struct EventQueue {
-    events: Arc<Mutex<Vec<PlatformEvent>>>,
-    waker: Waker,
-}
-
-impl EventQueue {
-    pub fn new(waker: Waker) -> Self {
-        EventQueue {
-            events: Arc::default(),
-            waker,
-        }
-    }
-
-    pub fn push(&self, e: PlatformEvent) {
-        self.events
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(e);
-        (self.waker)();
-    }
-
-    pub fn drain(&self) -> Vec<PlatformEvent> {
-        std::mem::take(&mut *self.events.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-}
 
 /// The watchdog and whether a wake still has to re-baseline the running route; written by the
 /// sleep/wake observers on whichever thread posts them.
@@ -81,7 +52,7 @@ impl MacAudio {
         let power: Arc<Mutex<Power>> = Arc::default();
         let observers = {
             let (sleep, wake) = (power.clone(), power.clone());
-            let waker = events.waker.clone();
+            let waker = events.waker();
             power::observe_sleep(
                 move || lock(&sleep).watchdog.will_sleep(Instant::now()),
                 move || {

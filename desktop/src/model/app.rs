@@ -256,7 +256,7 @@ impl AppModel {
             self.platform.tray.set_icon(icon);
             self.tray_icon = Some(icon);
         }
-        let state = (build_menu(self), self.settings.show_in_menu_bar);
+        let state = (build_menu(self), self.tray_shown());
         if self.tray_state.as_ref() == Some(&state) {
             return;
         }
@@ -349,6 +349,21 @@ impl AppModel {
         self.settings.asked_launch_at_login = true;
         self.settings.save(self.store.root());
         true
+    }
+
+    /// How the platform names the computer and the menu bar item in user-visible text.
+    pub fn wording(&self) -> crate::platform::Wording {
+        self.platform.wording
+    }
+
+    /// The desktop can show the tray icon, read fresh each call (a host can come and go).
+    pub fn tray_available(&self) -> bool {
+        self.platform.tray.is_available()
+    }
+
+    /// The tray icon is shown: the user wants it and the desktop can show it.
+    pub fn tray_shown(&self) -> bool {
+        self.settings.show_in_menu_bar && self.tray_available()
     }
 
     pub fn set_show_in_menu_bar(&mut self, on: bool) {

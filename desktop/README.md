@@ -28,6 +28,38 @@ cargo run
 
 The window follows the system's light or dark appearance and language.
 
+## Linux
+
+On Linux the app runs on the real platform in `src/platform/linux/`: PipeWire for the audio,
+a StatusNotifier tray icon (`ksni`), XDG autostart for launch at login, and a D-Bus name
+(`se.lindefors.audiocurve`) so that only one instance runs. It needs PipeWire with
+WirePlumber, which current Ubuntu, Fedora and Debian use.
+
+Build dependencies, on Ubuntu or Debian:
+
+```sh
+sudo apt install build-essential pkg-config clang libpipewire-0.3-dev libxkbcommon-dev libwayland-dev
+```
+
+On Fedora: `sudo dnf install gcc pkgconf clang pipewire-devel libxkbcommon-devel wayland-devel`.
+
+Under X11 (or XWayland) the app also needs `libxkbcommon-x11` at runtime
+(`libxkbcommon-x11-0` on Ubuntu).
+
+```sh
+cd desktop
+cargo run --release
+```
+
+The tests that talk to the session's PipeWire, tray and D-Bus are skipped unless asked for. Run
+them in a desktop session, with nothing else using AudioCurve, one at a time:
+
+```sh
+AUDIOCURVE_HW_TESTS=1 cargo test -- --test-threads=1
+```
+
+They change the default output and the device volume, and put both back when they end.
+
 ## Test
 
 ```sh

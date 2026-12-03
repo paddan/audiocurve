@@ -9,7 +9,7 @@
 
 Hearing compensation for everything your Mac plays. AudioCurve shapes sound to your own audiogram, much like the headphone accommodations on iPhone with AirPods, but for any app and any output device. It runs in the background from the menu bar, or as an ordinary app, and needs no other software; the same processing is also available as an Audio Unit (AUv3) effect for other audio apps.
 
-**[⬇ Download the latest release](https://github.com/paddan/audiocurve/releases/latest)** · macOS 27 · Apple silicon
+**[⬇ Download the latest release](https://github.com/paddan/audiocurve/releases/latest)** · macOS 27 on Apple silicon · Linux x86_64 with PipeWire
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/audiogram-dark.png">
@@ -20,6 +20,8 @@ Hearing compensation for everything your Mac plays. AudioCurve shapes sound to y
 
 ## Download
 
+### macOS
+
 Requires macOS 27 on Apple silicon. Older versions are on the [Releases page](https://github.com/paddan/audiocurve/releases).
 
 1. Download `AudioCurve-<version>-macos-arm64.zip` and unzip it.
@@ -29,6 +31,27 @@ Requires macOS 27 on Apple silicon. Older versions are on the [Releases page](ht
    xattr -dr com.apple.quarantine /Applications/AudioCurve.app
    ```
 4. Open `AudioCurve.app`. Its window opens, and it appears as an ear in the menu bar. The first time it processes sound, macOS asks for permission to record system audio: allow it, or AudioCurve cannot hear what your Mac plays.
+
+### Linux
+
+Requires an x86_64 Linux with PipeWire as the sound server (Debian 12, Ubuntu 24.04, Fedora 40 or newer, and most current distributions) and a system tray: KDE Plasma, or GNOME with the AppIndicator extension (Ubuntu has it). Each release has three files; pick one:
+
+- **Debian, Ubuntu, Mint:** `audiocurve_<version>_amd64.deb`
+  ```bash
+  sudo apt install ./audiocurve_*_amd64.deb
+  ```
+- **Fedora, openSUSE:** `audiocurve-<version>-1.x86_64.rpm`
+  ```bash
+  sudo dnf install ./audiocurve-*.x86_64.rpm
+  ```
+- **Any distribution:** `AudioCurve-<version>-x86_64.AppImage`
+  ```bash
+  chmod +x AudioCurve-*-x86_64.AppImage
+  ./AudioCurve-*-x86_64.AppImage
+  ```
+  The AppImage needs FUSE 3 (`fusermount3`, installed by default on current distributions; no `libfuse2`). Without FUSE, start it with `--appimage-extract-and-run`. **Launch at login** points at the AppImage file, so leave it where it is.
+
+Start AudioCurve from the application menu. Your profiles are kept in your home directory, so uninstalling or upgrading keeps them.
 
 Releases are built by the [Release workflow](.github/workflows/release.yml) whenever a `v*` tag is pushed.
 
@@ -64,6 +87,8 @@ Releases are built by the [Release workflow](.github/workflows/release.yml) when
 `AudioCurve.app` captures what your Mac plays (a Core Audio process tap), runs it through AudioCurve and plays it on the current output device. Opening it from its app icon (Finder, the Dock, Launchpad, Spotlight) opens the window, also when it is already running.
 
 The menu bar menu is a native macOS menu, so it looks like any other menu on your Mac.
+
+**On Linux** (PipeWire), AudioCurve adds an output called "AudioCurve" and makes it the default, so everything that plays to the default output goes through it to your real device. Turning AudioCurve off, quitting it, or logging out puts your own default output back. The volume slider and the media keys still set your device's volume. The ear sits in the system tray: KDE has one built in, and on GNOME it needs the AppIndicator extension (Ubuntu ships it). Without a tray, close the window only with **Process all sound in the background** off, or open AudioCurve again from the application menu to get its window back. Apps that are set to play to a specific device, rather than the default, bypass AudioCurve. Virtual outputs from other apps (EasyEffects, loopbacks) are not offered as outputs, since they could play back into AudioCurve; picking one as the default makes AudioCurve step aside. There is no download for Linux yet: build it as described in [`desktop/README.md`](desktop/README.md).
 
 - **Menu bar menu:** click the ear. It has **AudioCurve on**, a status line, the **Profile** submenu, **Active on** (one tick per output device), a **Profile for <output>** submenu per output, **Open AudioCurve…**, **Settings…** and **Quit AudioCurve**. The ear is filled while AudioCurve processes sound, an outline while it is paused, and crossed out when it is off or something is wrong.
 - **Settings** (**Settings…** in the menu, or ⌘,):

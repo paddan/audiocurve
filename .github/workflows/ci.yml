@@ -1,0 +1,39 @@
+name: CI
+
+# Builds and tests the Rust crates on Linux on every push and pull request. The macOS build
+# and release stay in release.yml.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    # Debian 12 is the oldest base: its PipeWire (0.3.65) is the oldest the pipewire crate builds
+    # against (Ubuntu 22.04's 0.3.48 is too old), and its glibc (2.36) the one packages link to.
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 30
+    steps:
+      - name: System packages
+        run: |
+          apt-get update
+          apt-get install -y curl ca-certificates git build-essential pkg-config clang \
+            libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libpipewire-0.3-dev \
+            desktop-file-utils appstream file
+
+      - uses: actions/checkout@v4
+
+      - name: Desktop identity
+        run: scripts/check-linux-identity.sh
+
+      - name: Toolchain
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        run: |
+          (cd dsp && cargo test)
+          (cd core && cargo test)
+          (cd desktop && cargo test)

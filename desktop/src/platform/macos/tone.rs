@@ -9,14 +9,12 @@
 //! block never allocates, locks or logs.
 
 use std::cell::{Cell, UnsafeCell};
-use std::ops::RangeInclusive;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
 
-use audiocurve_core::hearing_test::TestCalibration;
 use audiocurve_core::profile::Ear;
 use audiocurve_core::tone::ToneSynth;
 use block2::RcBlock;
@@ -31,8 +29,8 @@ use super::hal::{self, Listener, ObjectId};
 use super::route::{IoBlock, SAMPLE, buffers_mut, frame_count, mark_render_thread, zero};
 use crate::platform::TestTone;
 
-/// The test frequencies the cap table covers (Swift `ToneGenerator.frequencyRange`).
-pub const FREQUENCY_RANGE: RangeInclusive<f64> = 125.0..=8000.0;
+pub use crate::platform::tone_guard::FREQUENCY_RANGE;
+use crate::platform::tone_guard::sanitize;
 
 /// Below this the top test frequencies sit at or near Nyquist and play as silence (a headset in
 /// call mode runs at 16 kHz); the test refuses to run (Swift `ToneGenerator.minimumSampleRate`).
@@ -47,27 +45,6 @@ pub fn check_rate(rate: f64) -> Result<(), String> {
             "the output runs at {rate} Hz, below the {MINIMUM_SAMPLE_RATE} Hz the test needs"
         ))
     }
-}
-
-/// The tone actually played for a request: a non-finite level is silent, a frequency outside
-/// `FREQUENCY_RANGE` plays as a silent 1 kHz tone, and the level never exceeds the cap.
-fn sanitize(frequency_hz: f64, level_dbfs: Option<f64>) -> (f64, Option<f64>) {
-    let mut level = level_dbfs;
-    if level.is_some_and(|l| !l.is_finite()) {
-        eprintln!("AudioCurve: non-finite tone level, playing silence");
-        level = None;
-    }
-    let mut frequency = frequency_hz;
-    if !frequency.is_finite() || !FREQUENCY_RANGE.contains(&frequency) {
-        eprintln!("AudioCurve: tone frequency {frequency_hz} out of range, playing silence");
-        frequency = 1000.0;
-        level = None;
-    }
-    // First guard: never ask the synth for more than the cap (the sample clamp is the second).
-    (
-        frequency,
-        level.map(|l| l.min(TestCalibration::cap_dbfs(frequency))),
-    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -7,3 +7,4 @@ pub mod levels;
 pub mod menu;
 pub mod settings;
 pub mod status;
+pub mod wording;

@@ -58,3 +58,29 @@ pub fn next_repaint(
     };
     until_deadline.map_or(cap, |d| d.min(cap))
 }
+
+/// One step of the windowless loop on Linux, where closing the window ends the window's run.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HiddenStep {
+    /// Start a new window run.
+    ShowWindow,
+    Quit,
+    /// Tick the model again after at most this long.
+    Wait(Duration),
+}
+
+/// Quitting comes first, then a show request; otherwise wait until the model's deadline, at most
+/// `HIDDEN_TICK`.
+pub fn hidden_step(
+    quit: bool,
+    show_requested: bool,
+    until_deadline: Option<Duration>,
+) -> HiddenStep {
+    if quit {
+        HiddenStep::Quit
+    } else if show_requested {
+        HiddenStep::ShowWindow
+    } else {
+        HiddenStep::Wait(until_deadline.map_or(HIDDEN_TICK, |d| d.min(HIDDEN_TICK)))
+    }
+}

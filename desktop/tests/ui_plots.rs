@@ -221,6 +221,31 @@ fn gain_and_spectrum_render_after_pumping_noise() {
     assert!(!value.contains("Right:"), "{value}");
 }
 
+/// A long translation must not push a segmented control past its column (it would push the
+/// controls panel past the window edge): the segments shrink their padding instead.
+#[test]
+fn segmented_control_fits_a_narrow_column() {
+    // The state is the selection and the control's measured width.
+    let mut h = Harness::builder()
+        .with_size(vec2(400.0, 100.0))
+        .with_context_setup(theme::apply)
+        .build_ui_state(
+            |ui, (mode, width): &mut (u8, f32)| {
+                ui.set_max_width(180.0);
+                let r =
+                    widgets::segmented(ui, mode, &[(0, "Sprache"), (1, "Musiikki"), (2, "Auto")]);
+                *width = r.rect.width();
+            },
+            (0u8, 0.0f32),
+        );
+    h.run();
+    let width = h.state().1;
+    assert!(width > 0.0 && width <= 180.0, "{width}");
+    h.get_by_label("Musiikki").click();
+    h.run();
+    assert_eq!(h.state().0, 1);
+}
+
 #[test]
 fn segmented_control_selects_on_click() {
     #[derive(Clone, Copy, PartialEq, Debug)]

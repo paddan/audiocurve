@@ -226,3 +226,18 @@ fn a_second_signal_tears_the_route_down_while_the_main_thread_hangs() {
     assert_eq!(rest, ["second signal: own routes 0"]);
     assert_eq!(status.signal(), Some(15), "{status:?}");
 }
+
+#[test]
+fn hidden_loop_quits_first_then_shows_then_waits_at_most_a_tick() {
+    use audiocurve_app::lifecycle::{HIDDEN_TICK, HiddenStep, hidden_step};
+    assert_eq!(hidden_step(true, true, None), HiddenStep::Quit);
+    assert_eq!(hidden_step(false, true, None), HiddenStep::ShowWindow);
+    assert_eq!(
+        hidden_step(false, false, None),
+        HiddenStep::Wait(HIDDEN_TICK)
+    );
+    assert_eq!(
+        hidden_step(false, false, Some(Duration::from_millis(40))),
+        HiddenStep::Wait(Duration::from_millis(40))
+    );
+}

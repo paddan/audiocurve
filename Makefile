@@ -66,7 +66,7 @@ SWIFT_FLAGS = -sdk $(SDK) -target $*-apple-macos$(MACOS_MIN) -swift-version 6 \
 
 CODESIGN_FLAGS = --force --sign "$(SIGN_IDENTITY)" $(if $(filter -,$(SIGN_IDENTITY)),,--options runtime --timestamp)
 
-.PHONY: all release install uninstall notarize test clean screenshots
+.PHONY: all release install uninstall notarize test clean screenshots linux-packages
 # Keep intermediate objects so rebuilds are incremental.
 .SECONDARY:
 .DEFAULT_GOAL := release
@@ -217,6 +217,10 @@ test:
 	cd core && "$(CARGO)" test
 	cd desktop && "$(CARGO)" test
 	cd Packages/AudioCurveCore && swift test
+
+# On Linux (Debian 12 or a container of it): the .deb, .rpm and AppImage in build/linux/.
+linux-packages:
+	scripts/package-linux.sh
 
 clean:
 	rm -rf $(BUILD_DIR)
