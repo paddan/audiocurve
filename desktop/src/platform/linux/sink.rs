@@ -173,6 +173,11 @@ impl SinkOwner {
         self.sink.is_some() && self.drop_at.is_none()
     }
 
+    /// The route whose output stream exists, if one does.
+    pub fn route_id(&self) -> Option<Uuid> {
+        self.out.as_ref().map(|o| o.route_id)
+    }
+
     /// The sink's volume controls, while it exists and has reported them.
     pub fn sink_volume(&self) -> Option<SinkVolume> {
         let v = self.sink.as_ref()?.volume.borrow().clone();

@@ -482,3 +482,55 @@ fn with_no_chosen_default_releasing_leaves_none_chosen() {
         s.pw.graph().default_sink.as_deref() == Some(s.device.as_str())
     });
 }
+
+/// Restarts the session's PipeWire and WirePlumber, as a package upgrade or a user
+/// troubleshooting sound does.
+fn restart_pipewire() {
+    let ok = Command::new("systemctl")
+        .args(["--user", "restart", "pipewire", "wireplumber"])
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(ok, "systemctl --user restart pipewire wireplumber failed");
+}
+
+#[test]
+fn after_pipewire_restarts_the_route_is_rebuilt_and_the_default_still_given_back() {
+    if !hw() {
+        return;
+    }
+    let s = setup();
+    let mut builder = s.audio.route_builder(engine());
+    let route = builder.build(&current_uid(&s)).expect("route");
+    let id = route.id();
+    wait_for("audiocurve-out", 2.0, || {
+        s.audio.out_target().as_deref() == Some(s.device.as_str())
+    });
+    s.events.drain();
+    restart_pipewire();
+    // The connection comes back by itself and asks for the route to be rebuilt.
+    let mut seen = Vec::new();
+    wait_for("RouteStalled for the route that was live", 15.0, || {
+        seen.extend(s.events.drain());
+        seen.iter()
+            .any(|e| matches!(e, PlatformEvent::RouteStalled { route_id } if *route_id == id))
+    });
+    wait_for("the device's sink again", 5.0, || {
+        s.pw.graph().sinks.iter().any(|x| x.name == s.device)
+    });
+    // The journal outlived the lost connection: it still holds the user's own default.
+    assert_eq!(s.journal.read(), Some(s.journaled()));
+    // What the route controller does on `RouteStalled`: tear down and build again.
+    route.tear_down();
+    let route = builder.build(&current_uid(&s)).expect("rebuilt route");
+    wait_for("audiocurve as the default again", 5.0, || {
+        configured(&s.pw).as_deref() == Some(OUR_SINK)
+    });
+    wait_for("audiocurve-out again", 5.0, || {
+        s.audio.out_target().as_deref() == Some(s.device.as_str())
+    });
+    route.tear_down();
+    drop(builder);
+    wait_for("the user's own default back", 5.0, || {
+        configured(&s.pw) == s.chosen
+    });
+}

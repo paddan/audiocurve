@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -361,6 +362,29 @@ const STREAM: &str = "Stream/Output/Audio";
 const TICK: Duration = Duration::from_millis(50);
 const QUIT_WAIT: Duration = Duration::from_millis(600);
 
+/// How often a lost connection to PipeWire is tried again.
+const RECONNECT: Duration = Duration::from_millis(500);
+
+/// A core error that means the connection to the server is gone (PipeWire was restarted or
+/// stopped): `-EPIPE`, `-ECONNRESET` or `-ENOTCONN`.
+fn connection_lost(id: u32, res: i32) -> bool {
+    id == pw::core::PW_ID_CORE && matches!(res, -32 | -104 | -107)
+}
+
+/// How a session with the server ended.
+enum Ended {
+    Quit,
+    /// The connection broke while `route`'s output stream existed.
+    Lost {
+        route: Option<Uuid>,
+    },
+}
+
+/// Serves sessions with the server until `Quit`. When the connection breaks, everything made
+/// on it is dropped, the thread connects again (every `RECONNECT`), and once the new graph is
+/// read it reports `OutputsChanged` and, for the route that was live, `RouteStalled`, so the
+/// route controller builds it again. The journal is left alone meanwhile: it still holds the
+/// user's own default for the next release.
 fn run(
     graph: Arc<Mutex<Graph>>,
     route: Arc<RouteState>,
@@ -371,15 +395,129 @@ fn run(
     pw::init();
     let main_loop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
     let context = pw::context::ContextRc::new(&main_loop, None).map_err(|e| e.to_string())?;
-    let core = context.connect_rc(None).map_err(|e| e.to_string())?;
-    let registry = core.get_registry_rc().map_err(|e| e.to_string())?;
+    let mut core = context.connect_rc(None).map_err(|e| e.to_string())?;
+    let mut rx = rx;
+    let first_ready = ready.clone();
+    let mut on_ready: Box<dyn Fn()> = Box::new(move || {
+        let _ = first_ready.send(Ok(()));
+    });
+    let mut first = true;
+    loop {
+        let (ended, back) = session(&main_loop, core, &graph, &route, &events, rx, on_ready);
+        rx = back;
+        let lost = match ended {
+            Ok(Ended::Quit) => return Ok(()),
+            Ok(Ended::Lost { route }) => route,
+            Err(e) if first => return Err(e),
+            Err(e) => {
+                eprintln!("audiocurve: PipeWire: {e}");
+                None
+            }
+        };
+        first = false;
+        eprintln!("audiocurve: lost the connection to PipeWire; connecting again");
+        let Some((c, back, lost)) = reconnect(&main_loop, &context, rx, lost) else {
+            return Ok(());
+        };
+        eprintln!("audiocurve: connected to PipeWire again");
+        (core, rx) = (c, back);
+        // The new server's graph is read from scratch; nothing of the old one is owned now.
+        *lock(&graph) = Graph::default();
+        route.owned.store(false, Ordering::Release);
+        *lock(&route.out_target) = None;
+        *lock(&route.playing_to) = None;
+        let events = events.clone();
+        on_ready = Box::new(move || {
+            events.push(PlatformEvent::OutputsChanged);
+            if let Some(route_id) = lost {
+                events.push(PlatformEvent::RouteStalled { route_id });
+            }
+        });
+    }
+}
+
+/// Waits for the server to come back. Meanwhile `Quit` ends the wait (`None`) and `Flush` is
+/// answered at once; a route connected or disconnected meanwhile becomes the one to rebuild.
+/// The other commands have nothing to act on.
+fn reconnect(
+    main_loop: &pw::main_loop::MainLoopRc,
+    context: &pw::context::ContextRc,
+    rx: pw::channel::Receiver<Cmd>,
+    lost: Option<Uuid>,
+) -> Option<(pw::core::CoreRc, pw::channel::Receiver<Cmd>, Option<Uuid>)> {
+    let quit = Rc::new(Cell::new(false));
+    let route = Rc::new(Cell::new(lost));
+    let core: Rc<RefCell<Option<pw::core::CoreRc>>> = Rc::default();
+    let receiver = {
+        let (quit, route, weak) = (quit.clone(), route.clone(), main_loop.downgrade());
+        rx.attach(main_loop.loop_(), move |cmd| match cmd {
+            Cmd::Quit => {
+                quit.set(true);
+                if let Some(l) = weak.upgrade() {
+                    l.quit();
+                }
+            }
+            Cmd::Flush(done) => {
+                let _ = done.send(());
+            }
+            Cmd::Connect { route_id, .. } => route.set(Some(route_id)),
+            Cmd::Disconnect { route_id } if route.get() == Some(route_id) => route.set(None),
+            _ => {}
+        })
+    };
+    let timer = {
+        let (core, context, weak) = (core.clone(), context.clone(), main_loop.downgrade());
+        main_loop.loop_().add_timer(move |_| {
+            if core.borrow().is_some() {
+                return;
+            }
+            if let Ok(c) = context.connect_rc(None) {
+                *core.borrow_mut() = Some(c);
+                if let Some(l) = weak.upgrade() {
+                    l.quit();
+                }
+            }
+        })
+    };
+    if let Err(e) = timer
+        .update_timer(Some(RECONNECT), Some(RECONNECT))
+        .into_result()
+    {
+        eprintln!("audiocurve: cannot wait for PipeWire: {e}");
+        return None;
+    }
+    main_loop.run();
+    drop(timer);
+    let rx = receiver.deattach();
+    if quit.get() {
+        return None;
+    }
+    let core = core.borrow_mut().take()?;
+    Some((core, rx, route.get()))
+}
+
+/// One session with the server, until `Quit` or the connection breaks. Gives the command
+/// channel back for the next one.
+fn session(
+    main_loop: &pw::main_loop::MainLoopRc,
+    core: pw::core::CoreRc,
+    graph: &Arc<Mutex<Graph>>,
+    route: &Arc<RouteState>,
+    events: &EventQueue,
+    rx: pw::channel::Receiver<Cmd>,
+    on_ready: Box<dyn Fn()>,
+) -> (Result<Ended, String>, pw::channel::Receiver<Cmd>) {
+    let registry = match core.get_registry_rc() {
+        Ok(r) => r,
+        Err(e) => return (Err(e.to_string()), rx),
+    };
 
     let shared = Rc::new(Shared {
-        graph,
+        graph: graph.clone(),
         events: events.clone(),
         outline: RefCell::default(),
         objects: RefCell::default(),
-        owner: RefCell::new(SinkOwner::new(core.clone(), events, route)),
+        owner: RefCell::new(SinkOwner::new(core.clone(), events.clone(), route.clone())),
         mirror: RefCell::default(),
         core: core.clone(),
         tone: RefCell::default(),
@@ -455,9 +593,21 @@ fn run(
     // Ready after two round trips: the first binds every global, the second brings their
     // info, params and metadata.
     let pending: Rc<RefCell<Option<(pw::spa::utils::result::AsyncSeq, u8)>>> = Rc::default();
+    let lost = Rc::new(Cell::new(false));
+    let on_ready: Rc<dyn Fn()> = Rc::from(on_ready);
     let _core_listener = {
-        let (core_weak, pending, ready) = (core.downgrade(), pending.clone(), ready.clone());
+        let (core_weak, pending, ready) = (core.downgrade(), pending.clone(), on_ready.clone());
+        let (lost, loop_weak) = (lost.clone(), main_loop.downgrade());
         core.add_listener_local()
+            .error(move |id, _seq, res, message| {
+                if connection_lost(id, res) {
+                    eprintln!("audiocurve: PipeWire: {message}");
+                    lost.set(true);
+                    if let Some(l) = loop_weak.upgrade() {
+                        l.quit();
+                    }
+                }
+            })
             .done(move |id, seq| {
                 if id != pw::core::PW_ID_CORE {
                     return;
@@ -472,14 +622,17 @@ fn run(
                     }
                     Some((s, 2)) if s == seq => {
                         *p = None;
-                        let _ = ready.send(Ok(()));
+                        ready();
                     }
                     _ => {}
                 }
             })
             .register()
     };
-    *pending.borrow_mut() = Some((core.sync(0).map_err(|e| e.to_string())?, 1));
+    match core.sync(0) {
+        Ok(seq) => *pending.borrow_mut() = Some((seq, 1)),
+        Err(e) => return (Err(e.to_string()), rx),
+    }
 
     // On `Quit`: release, then stop once the server has the release's metadata write (or
     // after `QUIT_WAIT` if it does not answer).
@@ -511,7 +664,7 @@ fn run(
             })
             .register()
     };
-    let _receiver = {
+    let receiver = {
         let (shared, core) = (shared.clone(), core.clone());
         let quit_deadline = quit_deadline.clone();
         let flushes = flushes.clone();
@@ -554,15 +707,26 @@ fn run(
             shared.mirror();
         })
     };
-    timer
-        .update_timer(Some(TICK), Some(TICK))
-        .into_result()
-        .map_err(|e| e.to_string())?;
+    if let Err(e) = timer.update_timer(Some(TICK), Some(TICK)).into_result() {
+        return (Err(e.to_string()), receiver.deattach());
+    }
 
     main_loop.run();
+    // A quit under way wins: its `Quit` was already taken from the channel.
+    let ended = if lost.get() && quit_deadline.get().is_none() {
+        // Whoever waits for a flush hears now: this server will not answer.
+        for (_, done) in flushes.borrow_mut().drain(..) {
+            let _ = done.send(());
+        }
+        Ended::Lost {
+            route: shared.owner.borrow().route_id(),
+        }
+    } else {
+        Ended::Quit
+    };
     *shared.tone.borrow_mut() = None;
     *shared.objects.borrow_mut() = Objects::default();
-    Ok(())
+    (Ok(ended), receiver.deattach())
 }
 
 fn node_listener(node: &Node, id: u32, shared: Weak<Shared>) -> NodeListener {
