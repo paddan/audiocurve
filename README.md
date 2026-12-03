@@ -112,6 +112,8 @@ AudioCurve adds a little delay, about 8 ms in the DSP kernel, plus the audio dev
 
 ## Building
 
+### macOS
+
 Requirements:
 
 - macOS 27 and the Command Line Tools (`xcode-select --install`: `swiftc`, `clang`, `codesign`, `lipo`). Xcode is not needed.
@@ -143,6 +145,27 @@ After `make install`, `pluginkit -m -v | grep audiocurve` should list the extens
 To work on the extension in Xcode, `xcodegen generate` ([XcodeGen](https://github.com/yonaskolb/XcodeGen)) makes an Xcode project for it from `project.yml`. The macOS 27 SDK declares SwiftUI's `@State` as a macro, and its compiler plugin ships only with Xcode. The extension's views therefore use `@ViewState`, an alias of the `State` property wrapper (`AU/UI/ViewState.swift`). `make release` stops with an error if `@State` shows up again.
 
 Run `docs/manual-test.md` for the checks that need ears and a real host.
+
+### Linux
+
+Requirements: PipeWire with WirePlumber (current Ubuntu, Debian and Fedora), and Rust via [rustup](https://rustup.rs). The build dependencies:
+
+```bash
+sudo apt install build-essential pkg-config clang libpipewire-0.3-dev libxkbcommon-dev libwayland-dev   # Ubuntu, Debian
+sudo dnf install gcc pkgconf clang pipewire-devel libxkbcommon-devel wayland-devel                     # Fedora
+```
+
+```bash
+cd desktop
+cargo build --release                  # desktop/target/release/audiocurve
+cargo run --release                    # or build and start it
+```
+
+Under X11 (or XWayland) the app also needs `libxkbcommon-x11` at runtime (`libxkbcommon-x11-0` on Ubuntu).
+
+The packages (.deb, .rpm and AppImage in `build/linux/`) come from `make linux-packages` (`scripts/package-linux.sh`), which also needs `cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1`. Releases are built on Debian 12, the oldest supported base, so they run on every target distribution; a package built on a newer distribution needs that distribution's glibc or newer.
+
+Tests: `cargo test` in `dsp/`, `core/` and `desktop/`. The tests that use the session's PipeWire, tray and D-Bus run only with `AUDIOCURVE_HW_TESTS=1 cargo test -- --test-threads=1` in a desktop session, with AudioCurve not running; see `desktop/README.md`.
 
 ## Layout
 
