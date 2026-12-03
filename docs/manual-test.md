@@ -243,5 +243,6 @@ With the files of a release (or `make linux-packages` in a Debian 12 container):
 - [ ] The .rpm on Fedora: the same.
 - [ ] The AppImage: starts after `chmod +x`. Tick **Launch at login**: `~/.config/autostart/audiocurve.desktop` has `Exec="<path to the .AppImage>" --login-item`, and after logging out and in the ear appears.
 - [ ] Uninstalling (`sudo apt remove audiocurve`) and installing again keeps the profiles.
+- [ ] With processing on, `systemctl --user restart pipewire wireplumber`: within a few seconds AudioCurve is the default output again and the sound is corrected; the ear shows no problem.
 
-Known: apps set to play to a specific device bypass AudioCurve. Checked on Ubuntu 26.04 (GNOME, Wayland and XWayland); KDE, Bluetooth headsets and a card with speakers and headphones on one device are still to check.
+Known: apps set to play to a specific device bypass AudioCurve. Checked on Ubuntu 26.04 (GNOME, Wayland and XWayland; the .deb and the AppImage) and Fedora 45 (KDE Plasma; the .rpm, the tray and the route); Bluetooth headsets and a card with speakers and headphones on one device are still to check.

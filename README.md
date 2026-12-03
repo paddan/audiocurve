@@ -49,7 +49,7 @@ Requires an x86_64 Linux with PipeWire as the sound server (Debian 12, Ubuntu 24
   chmod +x AudioCurve-*-x86_64.AppImage
   ./AudioCurve-*-x86_64.AppImage
   ```
-  AppImages need FUSE 2. Ubuntu 24.04 does not have it by default: install it with `sudo apt install libfuse2t64`, or start the AppImage with `--appimage-extract-and-run`. **Launch at login** points at the AppImage file, so leave it where it is.
+  The AppImage needs FUSE 3 (`fusermount3`, installed by default on current distributions; no `libfuse2`). Without FUSE, start it with `--appimage-extract-and-run`. **Launch at login** points at the AppImage file, so leave it where it is.
 
 Start AudioCurve from the application menu. Your profiles are kept in your home directory, so uninstalling or upgrading keeps them.
 
