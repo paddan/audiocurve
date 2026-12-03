@@ -9,9 +9,7 @@ use audiocurve_core::fitting::{self, CompressionMode, Prescription};
 use audiocurve_core::profile::{Ear, HearingProfile};
 use audiocurve_core::{BAND_COUNT, CENTERS};
 use audiocurve_dsp::BandFitting;
-use egui::{
-    Align2, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
-};
+use egui::{Align2, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 
 use crate::i18n::{tr, trf};
 use crate::model::app::AppModel;
