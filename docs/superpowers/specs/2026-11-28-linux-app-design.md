@@ -163,7 +163,7 @@ Some strings in `desktop/strings/Localizable.xcstrings` name the Mac or macOS: "
 1. **Spike (throwaway):** hiding the window on Wayland; a minimal loopback sink with `pipewire-rs` (latency, how to set the default, behaviour when killed); a `ksni` menu. Answers the open builder choices above.
 2. `platform/linux`, the `main.rs` lifecycle, `Tray::is_available`, Linux CI.
 3. Packaging step 1 and the release workflow.
-4. Flatpak and Flathub.
+4. ~~Flatpak and Flathub.~~ Dropped by the user on 2026-12-03: AppImage, .deb and .rpm are the Linux packages.
 
 ## Left to the builder
 
