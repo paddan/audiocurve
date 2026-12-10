@@ -520,8 +520,8 @@ fn activity_switch_is_a_smooth_crossfade() {
 
 #[test]
 fn identical_fittings_match_single_fitting() {
-    // With both sets equal the weight only moves the time constants, never the static gain:
-    // the settled output must not depend on it. Weight 1 must also ignore the music set.
+    // Above the expansion range, identical fittings must agree once settled.
+    // Weight 1 must also ignore the music set.
     let x = sine(1000.0, -30.0, 2.0, FS);
     let mut base = Params::unity();
     base.left = [fit(30.0, 15.0, 2.5); 12];
@@ -781,4 +781,89 @@ fn silence_after_a_tone_never_outputs_subnormal_samples() {
     let tail = &l[l.len() - 4800..];
     assert!(tail.iter().all(|&v| v == 0.0), "silence is not exactly zero: max {:e}, nonzero {}",
             tail.iter().fold(0f32, |m, v| m.max(v.abs())), tail.iter().filter(|v| **v != 0.0).count());
+}
+
+#[test]
+fn short_tones_survive_silence_with_fixed_or_compressed_gain() {
+    for (band, min_gain) in [(BandFitting::UNITY, -0.1), (fit(12.0, 5.0, 60.0 / 53.0), 7.0)] {
+        let mut p = Params::unity();
+        p.left = [band; 12];
+        let mut x = vec![0.0; 48000];
+        x.extend(sine(1000.0, -40.0, 0.010, FS));
+        x.resize(52800, 0.0);
+        let y = run(&p, &x, &x, 137).0;
+        let gain = level_dbfs(&y, 0.0, FS) - level_dbfs(&x, 0.0, FS);
+        assert!(gain >= min_gain && gain <= band.gain_soft_db + 0.1, "burst gain {gain}");
+    }
+}
+
+#[test]
+fn fixed_eq_keeps_quiet_details_and_music_preserves_decays() {
+    for (band, weight) in [(fit(6.0, 6.0, 1.0), 1.0), (fit(6.0, 2.0, 60.0 / 56.0), 0.0)] {
+        let mut p = Params::unity();
+        p.left = [band; 12];
+        p.music_left = p.left;
+        p.speech_weight = weight;
+        let x = sine(1000.0, -90.0, 0.3, FS);
+        let y = run(&p, &x, &x, 512).0;
+        let gain = level_dbfs(&y, 0.2, FS) + 90.0;
+        assert!((gain - 6.0).abs() < 0.1, "weight {weight}, gain {gain}");
+    }
+}
+
+#[test]
+fn bypass_preserves_tones_near_phase_opposition() {
+    for freq in [1000.0, 1711.0, 3920.0, 6050.0] {
+        let x = sine(freq, -20.0, 0.4, FS);
+        for active in [true, false] {
+            let (h, y, _) = render_switch(Params::unity(), &x, 9600, active);
+            let start = h.latency_frames() as usize - 144;
+            for window in y[start..start + 2400].chunks_exact(96) {
+                let db = level_dbfs(window, 0.0, FS);
+                assert!((-22.0..-18.0).contains(&db), "{freq} Hz, active {active}, {db} dB");
+            }
+        }
+    }
+}
+
+#[test]
+fn bypass_keeps_the_tone_when_processed_gain_is_higher() {
+    let mut p = Params::unity();
+    p.left = [fit(12.0, 12.0, 1.0); 12];
+    p.right = p.left;
+    let x = sine(3920.0, -40.0, 0.4, FS);
+    let (h, y, _) = render_switch(p, &x, 9600, false);
+    let start = h.latency_frames() as usize - 144;
+    for window in y[start..start + 2400].chunks_exact(96) {
+        let db = level_dbfs(window, 0.0, FS);
+        assert!((-42.0..-26.0).contains(&db), "dip or overshoot: {db} dB");
+    }
+}
+
+#[test]
+fn only_music_partially_links_limiting_of_asymmetric_peaks() {
+    let l = noise(0.9, 24000, 73);
+    let r = sine(1000.0, -40.0, 0.5, FS);
+    let render = |weight| {
+        let mut p = Params::unity();
+        p.speech_weight = weight;
+        p.mpo_dbfs = -12.0;
+        let (left, right) = run(&p, &l, &r, 128);
+        assert!(max_abs(&left) <= 10f32.powf(-12.0 / 20.0));
+        level_dbfs(&right, 0.1, FS)
+    };
+    let (speech, blend, music) = (render(1.0), render(0.5), render(0.0));
+    assert!((speech + 40.0).abs() < 0.01);
+    assert!(music < blend && blend < speech && music > -42.6, "{music} {blend} {speech}");
+}
+
+#[test]
+fn bypass_retains_bass_during_the_fade() {
+    let x = sine(80.0, -20.0, 0.4, FS);
+    let (h, y, _) = render_switch(Params::unity(), &x, 9600, false);
+    let start = h.latency_frames() as usize - 144;
+    for window in y[start..start + 2400].windows(600).step_by(150) {
+        let db = level_dbfs(window, 0.0, FS);
+        assert!((-23.0..-17.0).contains(&db), "80 Hz dip or overshoot: {db} dB");
+    }
 }

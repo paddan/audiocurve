@@ -1,6 +1,6 @@
 //! Lookahead true-peak limiter: the hearing-safety backstop (MPO).
 //!
-//! Per channel (unlinked), for the sample `n = t - TP_TAPS_PER_PHASE/2`:
+//! Per channel (before optional stereo linking), for the sample `n = t - TP_TAPS_PER_PHASE/2`:
 //! - true peak = max of `|x[n]|` and the three 4x-interpolated values after it
 //!   (Kaiser-windowed sinc, `TP_TAPS_PER_PHASE` taps per phase);
 //! - `need` = soft-knee gain mapping that peak onto `c * 10^(-TP_GUARD_DB/20)`;
@@ -297,40 +297,79 @@ impl Limiter {
 
     /// Realtime-safe: no allocation, no locks. A NaN ceiling counts as the absolute ceiling.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32], ceiling_dbfs: f64) {
+        self.process_linked(l, r, ceiling_dbfs, &[]);
+    }
+
+    /// Move each gain toward the more attenuated channel, never above the
+    /// channel's own safe gain. An empty link curve leaves both ears independent.
+    pub(crate) fn process_linked(&mut self, l: &mut [f32], r: &mut [f32], ceiling_dbfs: f64, link: &[f32]) {
+        debug_assert!(link.is_empty() || link.len() == l.len());
         let cd = ceiling_dbfs.min(ABSOLUTE_CEILING_DBFS);
         let c = 10f64.powf(cd / 20.0) as f32;
         let guard = 10f64.powf((cd - TP_GUARD_DB) / 20.0) as f32;
-        self.run(l, r, c, guard);
+        self.run(l, r, c, guard, link);
     }
 
     /// No ceiling: the gain releases to unity from wherever it is, the output is only clamped
     /// at 0 dBFS. Same latency and state as `process`, so switching between them is seamless.
     pub fn process_released(&mut self, l: &mut [f32], r: &mut [f32]) {
-        self.run(l, r, 1.0, f32::INFINITY);
+        self.release_linked(l, r, &[]);
     }
 
-    fn run(&mut self, l: &mut [f32], r: &mut [f32], c: f32, guard: f32) {
+    pub(crate) fn release_linked(&mut self, l: &mut [f32], r: &mut [f32], link: &[f32]) {
+        self.run(l, r, 1.0, f32::INFINITY, link);
+    }
+
+    fn run(&mut self, l: &mut [f32], r: &mut [f32], c: f32, guard: f32, link: &[f32]) {
         debug_assert_eq!(l.len(), r.len());
         self.shared.c_guard = guard;
         self.shared.k0 = guard * 10f32.powf(-(KNEE_DB as f32) / 40.0);
         let len = self.clamp.len();
         let mut min_g = [1.0f32; 2];
-        for (xl, xr) in l.iter_mut().zip(r.iter_mut()) {
+        for (i, (xl, xr)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
             let (pos, hpos, rpos, t) = (self.pos, self.hpos, self.rpos, self.t);
             // The gain computed now is for sample t - TP_DELAY; its clamp goes with it. The
             // slot after `pos` is the sample leaving the delay line now.
             self.clamp[(pos + len - TP_DELAY) % len] = c;
             let out_c = self.clamp[if pos + 1 == len { 0 } else { pos + 1 }];
-            for (k, x) in [xl, xr].into_iter().enumerate() {
-                // Non-finite input is replaced by silence so it cannot poison state.
+            let mut gains = [0.0; 2];
+            for (k, x) in [&mut *xl, &mut *xr].into_iter().enumerate() {
                 let ch = &mut self.ch[k];
-                let d = ch.push_signal(finite_or_zero(*x), pos, hpos);
-                let g = ch.update_gain(t, hpos, rpos, &self.shared);
+                *x = ch.push_signal(finite_or_zero(*x), pos, hpos);
+                gains[k] = ch.update_gain(t, hpos, rpos, &self.shared);
+            }
+            let common = gains[0].min(gains[1]);
+            let amount = link.get(i).copied().unwrap_or(0.0);
+            for (k, x) in [xl, xr].into_iter().enumerate() {
+                let g = gains[k] + amount * (common - gains[k]);
                 min_g[k] = min_g[k].min(g);
-                *x = safe_clamp(d * g, out_c);
+                *x = safe_clamp(*x * g, out_c);
             }
             self.advance();
         }
         self.min_g = min_g;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn music_links_only_toward_the_lower_gain_and_meters_it() {
+        let render = |amount| {
+            let mut lim = Limiter::new(48000.0, 2048);
+            let mut l = [1.0; 2048];
+            let mut r = [0.1; 2048];
+            lim.process_linked(&mut l, &mut r, -12.0, &[amount; 2048]);
+            (l, r, lim.last_reduction_db())
+        };
+        let (l, r, _) = render(0.0);
+        let (linked_l, linked_r, reduction) = render(0.5);
+        assert_eq!(l, linked_l);
+        assert!(reduction[0] > reduction[1] && reduction[1] > 0.0);
+        for i in 256..2048 {
+            assert!((linked_r[i] - (r[i] + 0.1 * l[i]) * 0.5).abs() < 1e-6);
+        }
     }
 }

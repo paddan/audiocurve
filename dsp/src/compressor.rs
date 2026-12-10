@@ -8,13 +8,17 @@
 //! down; the gain follows the higher of the peak and slow levels. The slow level itself is never
 //! moved by the jump, so a short burst (a plosive) does not hold the gain down for the slow
 //! release, and a sustained sound (an /s/) keeps a steady gain until the slow level takes over.
-//! Applied gain is smoothed in dB with 20/3 ms.
+//! Applied gain is smoothed in dB with 20/3 ms, except for the first 15 ms
+//! after silence, when the held peak controls the opening gain.
 
 use crate::denormal::flush_f64;
 use crate::params::{BandFitting, gain_db};
 
 /// Power averaging time constant (symmetric rise and fall).
 const POWER_TAU_S: f64 = 0.005;
+/// Keep peak control until the fast detector has had several attack times.
+const ONSET_S: f64 = 0.015;
+const ONSET_TAU_S: f64 = 0.0005;
 /// Applied-gain smoothing time constant is 20/3 ms.
 const GAIN_TAU_S: f64 = 0.020 / 3.0;
 /// Initial level in dB; low enough that silence stays silent.
@@ -81,6 +85,9 @@ pub struct BandCompressor {
     fast_release_coef: f64,
     power_coef: f64,
     gain_coef: f64,
+    onset_coef: f64,
+    onset_left: u32,
+    initialized: bool,
 }
 
 fn one_pole(tau_s: f64, fs: f64) -> f64 {
@@ -106,6 +113,9 @@ impl BandCompressor {
             fast_release_coef: 0.0,
             power_coef: one_pole(POWER_TAU_S, fs),
             gain_coef: one_pole(GAIN_TAU_S, fs),
+            onset_coef: one_pole(ONSET_TAU_S, fs),
+            onset_left: 0,
+            initialized: false,
             mpo_hold_left: 0,
             mpo_hold: (MPO_HOLD_S * fs).round() as u32,
             mpo_release_step: MPO_RELEASE_DB_PER_S / fs,
@@ -145,6 +155,7 @@ impl BandCompressor {
                    timing: &Timing, gain_out: &mut [f32], level_out: &mut [f32]) {
         self.update_coefs(timing);
         let weight = weight.clamp(0.0, 1.0);
+        let fixed = (weight == 0.0 || speech.is_fixed()) && (weight == 1.0 || music.is_fixed());
         let mut power = self.power;
         let mut fast = self.fast_db;
         let mut slow = self.slow_db;
@@ -170,7 +181,14 @@ impl BandCompressor {
                 jump = false;
                 peak = peak.min(fast);
             }
-            let level = slow.max(peak);
+            let envelope = slow.max(peak);
+            // After a gap the dB envelope can be far below the signal. Open
+            // from the power detector, using the held peak to avoid applying
+            // the soft-sound boost to a loud attack. The normal detectors
+            // continue running throughout the transition.
+            if !fixed && envelope < -75.0 && l >= -75.0 {
+                self.onset_left = (ONSET_S * self.fs).round() as u32;
+            }
             let pk = 20.0 * ((*s as f64).abs() + 1e-10).log10();
             if pk >= mpo - MPO_REFRESH_DB {
                 mpo = mpo.max(pk);
@@ -180,15 +198,30 @@ impl BandCompressor {
             } else {
                 mpo = (mpo - self.mpo_release_step).max(pk);
             }
+            let opening = self.onset_left > 0;
+            let level = if opening {
+                self.onset_left -= 1;
+                envelope.max(mpo)
+            } else {
+                envelope
+            };
+            // Music retains quiet tails. In Auto only the speech fraction expands.
+            let music_level = level.max(-75.0);
             // Evaluate only the fitting in use: 0 * inf would be NaN, and it halves the cost.
             let target = if weight == 1.0 {
                 gain_db(speech, level)
             } else if weight == 0.0 {
-                gain_db(music, level)
+                gain_db(music, music_level)
             } else {
-                weight * gain_db(speech, level) + (1.0 - weight) * gain_db(music, level)
+                weight * gain_db(speech, level) + (1.0 - weight) * gain_db(music, music_level)
             };
-            g += (target - g) * self.gain_coef;
+            if !self.initialized && fixed {
+                // A fixed EQ starts at the requested gain even on the first sample.
+                g = target;
+            } else {
+                g += (target - g) * if opening && !fixed { self.onset_coef } else { self.gain_coef };
+            }
+            self.initialized = true;
             *go = g as f32;
             *lo = mpo as f32;
         }
@@ -228,6 +261,8 @@ impl BandCompressor {
         self.mpo_db = LEVEL_FLOOR_DB;
         self.mpo_hold_left = 0;
         self.gain_db_smoothed = 0.0;
+        self.onset_left = 0;
+        self.initialized = false;
     }
 }
 

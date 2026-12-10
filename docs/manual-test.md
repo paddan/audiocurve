@@ -15,6 +15,10 @@ UI names below are the English ones; in other languages, use the matching transl
 - [ ] Moving Strength from 0 to 100 during playback gives no clicks.
 - [ ] Output level −10 dB lowers the level audibly.
 - [ ] Music mode gives less pumping on music than Speech mode.
+- [ ] Compare the first piano note or word after a pause with a repeat during continuous playback. Check for a missing attack or a brief volume spike.
+- [ ] In Music, listen through a long reverb tail. Repeat with Compression off and check for abrupt fading.
+- [ ] Toggle bypass both ways on sustained notes and a stereo mix, including a quick reversal. Listen for dips, clicks and changes in stereo position.
+- [ ] At a low listening volume, compare Speech and Music on material with peaks on one side while Safety briefly shows reduction.
 - [ ] If the host can force a mono bus: it is refused without a crash.
 
 ## Task 10 – UI

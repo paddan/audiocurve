@@ -20,22 +20,22 @@ Rows not met: 0.
 | Treble gain rise inside a 150 ms /s/ (report only, 5) | steep/speech/sibilant_gain_rise_db | 0.42 | 0.07 | -0.35 | met |
 | Treble gain rise inside a 150 ms /s/ (report only, 5) | mild/music/sibilant_gain_rise_db | 0.05 | 0.01 | -0.04 | met |
 | Treble gain rise inside a 150 ms /s/ (report only, 5) | mild/speech/sibilant_gain_rise_db | 0.21 | 0.04 | -0.17 | met |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_250_m6 | -104.69 | -120.00 | -15.31 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_250_m6 | -104.69 | -117.49 | -12.80 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_250_m6 | -104.37 | -120.00 | -15.63 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/thdn_250_m6 | -105.62 | -120.00 | -14.38 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_250_m6 | -105.60 | -120.00 | -14.40 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_1000_m6 | -104.92 | -120.00 | -15.08 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_1000_m6 | -104.93 | -120.00 | -15.07 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_1000_m6 | -104.92 | -115.04 | -10.12 | equal (below -100 dB) |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_1000_m6 | -104.93 | -117.45 | -12.52 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/thdn_1000_m6 | -114.07 | -120.00 | -5.93 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_1000_m6 | -114.07 | -120.00 | -5.93 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_4000_m6 | -96.98 | -116.92 | -19.94 | met |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_4000_m6 | -96.99 | -106.31 | -9.32 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/thdn_4000_m6 | -96.98 | -113.18 | -16.20 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/thdn_4000_m6 | -96.99 | -106.26 | -9.27 | met |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/thdn_4000_m6 | -119.34 | -120.00 | -0.66 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/thdn_4000_m6 | -119.29 | -120.00 | -0.71 | equal (below -100 dB) |
-| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/imd_smpte_m6 | -62.29 | -78.21 | -15.92 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/imd_smpte_m6 | -62.29 | -78.22 | -15.93 | met |
 | THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/imd_smpte_m6 | -62.29 | -78.72 | -16.43 | met |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/imd_smpte_m6 | -63.55 | -77.99 | -14.44 | met |
-| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/imd_smpte_m6 | -63.55 | -78.09 | -14.54 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/imd_smpte_m6 | -63.55 | -77.98 | -14.43 | met |
+| THD+N / IMD at -6 dBFS lower or equal (1) | mild/speech/imd_smpte_m6 | -63.55 | -78.08 | -14.53 | met |
 | THD+N / IMD at -6 dBFS lower or equal (1) | steep/music/imd_ccif_m6 | -120.00 | -120.00 | +0.00 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | steep/speech/imd_ccif_m6 | -119.43 | -120.00 | -0.57 | equal (below -100 dB) |
 | THD+N / IMD at -6 dBFS lower or equal (1) | mild/music/imd_ccif_m6 | -120.00 | -120.00 | +0.00 | equal (below -100 dB) |
@@ -45,13 +45,13 @@ Rows not met: 0.
 | Inter-sample peak <= ceiling | mild/music/isp_over_db | 0.23 | -0.20 | -0.43 | met |
 | Inter-sample peak <= ceiling | mild/speech/isp_over_db | 0.26 | -0.20 | -0.46 | met |
 | Safety stage: lower mean reduction (2) | steep/auto/safety_mean_db | 7.12 | 5.81 | -1.31 | met |
-| Safety stage: lower mean reduction (2) | steep/music/safety_mean_db | 5.61 | 5.43 | -0.18 | met |
+| Safety stage: lower mean reduction (2) | steep/music/safety_mean_db | 5.61 | 5.44 | -0.17 | met |
 | Safety stage: lower mean reduction (2) | steep/speech/safety_mean_db | 7.75 | 6.33 | -1.42 | met |
 | Safety stage: lower mean reduction (2) | mild/auto/safety_mean_db | 5.97 | 5.14 | -0.83 | met |
 | Safety stage: lower mean reduction (2) | mild/music/safety_mean_db | 5.59 | 4.42 | -1.17 | met |
 | Safety stage: lower mean reduction (2) | mild/speech/safety_mean_db | 6.29 | 6.02 | -0.27 | met |
-| Safety stage deepest reduction within 0.5 dB gate (2) | steep/auto/safety_max_db | 11.96 | 10.97 | -0.99 | met |
-| Safety stage deepest reduction within 0.5 dB gate (2) | steep/music/safety_max_db | 10.63 | 11.09 | +0.46 | met |
+| Safety stage deepest reduction within 0.5 dB gate (2) | steep/auto/safety_max_db | 11.96 | 10.99 | -0.97 | met |
+| Safety stage deepest reduction within 0.5 dB gate (2) | steep/music/safety_max_db | 10.63 | 11.12 | +0.49 | met |
 | Safety stage deepest reduction within 0.5 dB gate (2) | steep/speech/safety_max_db | 12.22 | 10.95 | -1.27 | met |
 | Safety stage deepest reduction within 0.5 dB gate (2) | mild/auto/safety_max_db | 11.57 | 11.08 | -0.49 | met |
 | Safety stage deepest reduction within 0.5 dB gate (2) | mild/music/safety_max_db | 11.18 | 10.79 | -0.39 | met |
@@ -72,7 +72,7 @@ Rows not met: 0.
 | imd_ccif_m20 | -120.00 | -120.00 | - |
 | imd_ccif_m6 | -120.00 | -120.00 | - |
 | imd_smpte_m20 | -120.00 | -120.00 | - |
-| imd_smpte_m6 | -78.09 | -77.99 | - |
+| imd_smpte_m6 | -78.08 | -77.98 | - |
 | isp_over_db | -0.20 | -0.20 | - |
 | lowhigh_diff_db | 6.08 | 4.79 | - |
 | safety_active_pct | 100.00 | 100.00 | 100.00 |
@@ -99,23 +99,23 @@ Rows not met: 0.
 | gainmod_hf | 0.63 | 0.23 | - |
 | imd_ccif_m20 | -120.00 | -120.00 | - |
 | imd_ccif_m6 | -120.00 | -120.00 | - |
-| imd_smpte_m20 | -83.92 | -82.63 | - |
-| imd_smpte_m6 | -78.72 | -78.21 | - |
+| imd_smpte_m20 | -83.92 | -82.58 | - |
+| imd_smpte_m6 | -78.72 | -78.22 | - |
 | isp_over_db | -0.20 | -0.20 | - |
 | lowhigh_diff_db | 5.21 | 4.72 | - |
 | safety_active_pct | 100.00 | 100.00 | 100.00 |
-| safety_max_db | 10.95 | 11.09 | 10.97 |
-| safety_mean_db | 6.33 | 5.43 | 5.81 |
+| safety_max_db | 10.95 | 11.12 | 10.99 |
+| safety_mean_db | 6.33 | 5.44 | 5.81 |
 | safety_output_gain_db | -25.00 | -17.00 | -21.00 |
 | sibilant_gain_rise_db | 0.07 | 0.02 | - |
 | speech_burst_hold_db | 0.70 | 0.41 | - |
 | thdn_1000_m20 | -120.00 | -120.00 | - |
 | thdn_1000_m40 | -120.00 | -120.00 | - |
-| thdn_1000_m6 | -120.00 | -120.00 | - |
+| thdn_1000_m6 | -117.45 | -115.04 | - |
 | thdn_250_m20 | -120.00 | -120.00 | - |
 | thdn_250_m40 | -120.00 | -120.00 | - |
-| thdn_250_m6 | -120.00 | -120.00 | - |
+| thdn_250_m6 | -120.00 | -117.49 | - |
 | thdn_4000_m20 | -120.00 | -120.00 | - |
 | thdn_4000_m40 | -120.00 | -120.00 | - |
-| thdn_4000_m6 | -106.31 | -116.92 | - |
+| thdn_4000_m6 | -106.26 | -113.18 | - |
 | tilt_db_per_oct | 2.57 | 2.50 | - |

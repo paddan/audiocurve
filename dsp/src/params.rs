@@ -11,6 +11,10 @@ pub struct BandFitting {
 }
 
 impl BandFitting {
+    pub(crate) fn is_fixed(&self) -> bool {
+        self.compression_ratio == 1.0 && self.gain_soft_db == self.gain_loud_db
+    }
+
     pub const UNITY: Self = Self { gain_soft_db: 0.0, gain_loud_db: 0.0, compression_ratio: 1.0 };
 }
 
@@ -89,13 +93,18 @@ pub struct Meters {
 }
 
 /// Static gain curve (dB) for an input level in dBFS.
-/// Below -75: expansion 1:2; -75..-60: constant `gain_soft_db`;
-/// above -60: `gain_soft_db + (L + 60) * (1/CR - 1)`, but never below `gain_loud_db` (when that
+/// Fixed EQ bands are linear at every level. Dynamic speech bands expand
+/// below -75 dBFS by at most one third of the soft boost (18 dB max).
+/// Music skips this expansion.
+/// Above -60: `gain_soft_db + (L + 60) * (1/CR - 1)`, but never below `gain_loud_db` (when that
 /// is the lower one). With the prescribed ratio the loud gain is reached at 0 dBFS; a higher
 /// ratio only reaches it earlier.
 pub fn gain_db(b: &BandFitting, level_dbfs: f64) -> f64 {
-    if level_dbfs < -75.0 {
-        b.gain_soft_db - (-75.0 - level_dbfs)
+    if b.is_fixed() {
+        b.gain_soft_db
+    } else if level_dbfs < -75.0 {
+        let limit = (b.gain_soft_db / 3.0).clamp(0.0, 18.0);
+        b.gain_soft_db - (-75.0 - level_dbfs).min(limit)
     } else if level_dbfs <= -60.0 {
         b.gain_soft_db
     } else {

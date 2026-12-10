@@ -125,8 +125,11 @@ public enum FittingRule {
 
     /// Static gain curve in dB for an input level in dBFS. Mirrors Rust `gain_db`.
     public static func gainDB(_ b: BandFitting, inputLevelDBFS l: Double) -> Double {
-        if l < -75 {
-            return b.gainSoftDB - (-75 - l)
+        if b.compressionRatio == 1 && b.gainSoftDB == b.gainLoudDB {
+            return b.gainSoftDB
+        } else if l < -75 {
+            let limit = min(18, max(0, b.gainSoftDB / 3))
+            return b.gainSoftDB - min(limit, -75 - l)
         } else if l <= -60 {
             return b.gainSoftDB
         } else {

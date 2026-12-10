@@ -7,6 +7,10 @@ use audiocurve_dsp::*;
 }
 #[test] fn gain_curve() {
     let b = BandFitting { gain_soft_db: 60., gain_loud_db: 25., compression_ratio: 4.5 };
+    let mild = BandFitting { gain_soft_db: 12., gain_loud_db: 5., compression_ratio: 1.2 };
+    assert_eq!(gain_db(&BandFitting::UNITY, -120.), 0.);
+    assert_eq!(gain_db(&mild, -120.), 8.);
+    assert_eq!(gain_db(&b, -120.), 42.);
     assert_eq!(gain_db(&b, -90.), 45.); assert_eq!(gain_db(&b, -70.), 60.);
     assert_eq!(gain_db(&b, -60.), 60.); assert!((gain_db(&b, -15.) - 25.).abs() < 1e-9);
 }

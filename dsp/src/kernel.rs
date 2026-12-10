@@ -214,6 +214,17 @@ impl SmoothGain {
 /// the limiter, so the ceiling covers the finished mix during the whole fade.
 struct Activity {
     ring: [Vec<f32>; 2],
+    // Truncated Hilbert transformer centred on the delayed dry sample.
+    // Only odd taps are nonzero and the opposite taps are antisymmetric.
+    hilbert: Vec<f32>,
+    // Joint stereo statistics and a shared rotation preserve channel balance.
+    dry_power: f64,
+    wet_power: f64,
+    cross: f64,
+    turn: f64,
+    previous: [f64; 4],
+    alpha: f64,
+    direction: f32,
     pos: usize,
     dry: [Vec<f32>; 2],
     /// Fade position in samples, 0 (dry) ..= `fade_len` (processed). An integer, so the fade
@@ -228,7 +239,18 @@ impl Activity {
 
     fn new(fs: f64, max_frames: usize, latency: usize) -> Self {
         Self {
-            ring: [vec![0.0; latency + 1], vec![0.0; latency + 1]],
+            ring: [vec![0.0; 2 * latency + 1], vec![0.0; 2 * latency + 1]],
+            // Keep the full 3 ms on each side. Tapering this short kernel
+            // would suppress the quadrature component around 80 Hz.
+            hilbert: (1..=latency).step_by(2)
+                .map(|k| (std::f64::consts::FRAC_2_PI / k as f64) as f32).collect(),
+            dry_power: 0.0,
+            wet_power: 0.0,
+            cross: 0.0,
+            turn: 0.0,
+            previous: [0.0; 4],
+            alpha: 1.0 - (-1.0 / (0.010 * fs)).exp(),
+            direction: 1.0,
             pos: 0,
             dry: [vec![0.0; max_frames], vec![0.0; max_frames]],
             k: 0,
@@ -242,6 +264,11 @@ impl Activity {
             r.fill(0.0);
         }
         self.pos = 0;
+        self.dry_power = 0.0;
+        self.wet_power = 0.0;
+        self.cross = 0.0;
+        self.turn = 0.0;
+        self.previous = [0.0; 4];
         self.init = false;
     }
 
@@ -257,6 +284,32 @@ impl Activity {
         self.dry[1][..r.len()].copy_from_slice(r);
     }
 
+    // A linear fade cancels a tone when the crossover tree rotates it by
+    // half a cycle. Measure opposition and the sense of rotation.
+    fn observe(&mut self, dry_l: f32, dry_r: f32, wet_l: f32, wet_r: f32) {
+        let [a, b, c, d] = self.previous;
+        let [x, y, u, v] = [dry_l, dry_r, wet_l, wet_r].map(f64::from);
+        let update = |old, new| flush_f64(old + self.alpha * (new - old));
+        self.dry_power = update(self.dry_power, x * x + y * y);
+        self.wet_power = update(self.wet_power, u * u + v * v);
+        self.cross = update(self.cross, x * u + y * v);
+        self.turn = update(self.turn, a * u + b * v - c * x - d * y);
+        self.previous = [x, y, u, v];
+    }
+
+    fn quadrature(&self, channel: usize, center: usize) -> f32 {
+        let ring = &self.ring[channel];
+        let n = ring.len();
+        let mut sum = 0.0;
+        for (i, &tap) in self.hilbert.iter().enumerate() {
+            let k = 2 * i + 1;
+            let a = if center >= k { center - k } else { center + n - k };
+            let b = if center + k < n { center + k } else { center + k - n };
+            sum += tap * (ring[a] - ring[b]);
+        }
+        sum
+    }
+
     /// Mix the processed `l`/`r` with the delayed dry input.
     fn mix(&mut self, active: bool, l: &mut [f32], r: &mut [f32]) {
         let target = if active { self.fade_len } else { 0 };
@@ -269,9 +322,16 @@ impl Activity {
             let p = self.pos;
             self.ring[0][p] = self.dry[0][i];
             self.ring[1][p] = self.dry[1][i];
-            let o = if p + 1 == len { 0 } else { p + 1 };
+            let delay = len / 2;
+            let o = if p >= delay { p - delay } else { p + len - delay };
             let (dl, dr) = (self.ring[0][o], self.ring[1][o]);
-            self.pos = o;
+            self.pos = if p + 1 == len { 0 } else { p + 1 };
+            self.observe(dl, dr, l[i], r[i]);
+            // Hold the sign through the fade, including reversals, so phase
+            // estimates near 180 degrees cannot flip the correction abruptly.
+            if self.k == 0 || self.k == self.fade_len {
+                self.direction = if self.turn < 0.0 { -1.0 } else { 1.0 };
+            }
             if self.k < target {
                 self.k += 1;
             } else if self.k > target {
@@ -281,6 +341,30 @@ impl Activity {
                 let g = self.k as f32 / self.fade_len as f32;
                 l[i] = g * l[i] + (1.0 - g) * dl;
                 r[i] = g * r[i] + (1.0 - g) * dr;
+                if self.k > 0 && self.dry_power > 1e-24 && self.wet_power > 1e-24 {
+                    // Weight by the actual contribution of each path: with
+                    // +12 dB gain, cancellation is near 20% wet, not 50%.
+                    let dry = self.dry_power.sqrt();
+                    let wet = self.wet_power.sqrt();
+                    let corr = (self.cross / (dry * wet)).clamp(-1.0, 1.0) as f32;
+                    let a = (1.0 - g) as f64 * dry;
+                    let b = g as f64 * wet;
+                    let share = (b / (a + b)) as f32;
+                    // Equal power for uncorrelated paths, unity for coherent
+                    // paths. Normalisation stays bounded by sqrt(2).
+                    let t = 2.0 * share * (1.0 - share);
+                    let scale = (1.0 - t * (1.0 - corr.abs())).sqrt().recip();
+                    // Bridge opposing phases in quadrature. The band
+                    // lookahead supplies the future half of the FIR.
+                    if corr < 0.0 {
+                        let opposition = -corr * (1.0 - corr) * 0.5;
+                        let amount = self.direction * opposition * 4.0 * share * (1.0 - g);
+                        l[i] += amount * self.quadrature(0, o);
+                        r[i] += amount * self.quadrature(1, o);
+                    }
+                    l[i] *= scale;
+                    r[i] *= scale;
+                }
             }
         }
     }
@@ -290,6 +374,9 @@ struct Dsp {
     max_frames: usize,
     ears: [Ear; 2],
     limiter: Limiter,
+    link_curve: Vec<f32>,
+    link: Option<f64>,
+    link_coef: f64,
     in_meter: MeterState,
     out_meter: MeterState,
     reduction: ReductionMeter,
@@ -306,6 +393,9 @@ impl Dsp {
             max_frames,
             ears: [Ear::new(fs, max_frames), Ear::new(fs, max_frames)],
             limiter,
+            link_curve: vec![0.0; max_frames],
+            link: None,
+            link_coef: 1.0 - (-1.0 / (0.020 * fs)).exp(),
             in_meter: MeterState::new(fs),
             out_meter: MeterState::new(fs),
             reduction: ReductionMeter::new(fs),
@@ -324,6 +414,7 @@ impl Dsp {
             e.reset();
         }
         self.limiter.reset();
+        self.link = None;
         self.input_gain.reset();
         self.output_gain.reset();
     }
@@ -364,6 +455,14 @@ impl Dsp {
                 let e = (s + self.classifier.frames_to_boundary()).min(cl.len());
                 let speech = self.classifier.speech() as f64;
                 let weight = if p.auto_mode >= 0.5 { speech } else if p.speech_weight.is_nan() { 1.0 } else { p.speech_weight.clamp(0.0, 1.0) };
+                // Link only the final limiter. Follow Auto on the classifier
+                // timeline and smooth manual mode changes over 20 ms.
+                let target = 0.25 * (1.0 - weight);
+                let link = self.link.get_or_insert(target);
+                for v in &mut self.link_curve[s..e] {
+                    *link = flush_f64(*link + (target - *link) * self.link_coef);
+                    *v = *link as f32;
+                }
                 let timing = blend_timing(weight);
                 self.classifier.process(&cl[s..e], &cr[s..e]);
                 // pre_process: identity (reserved for v2)
@@ -388,10 +487,12 @@ impl Dsp {
             if !limiter_on {
                 self.limiter.process_bypass(cl, cr);
             } else if protect {
-                self.limiter.process(cl, cr, p.mpo_dbfs);
+                let link = &self.link_curve[..cl.len()];
+                self.limiter.process_linked(cl, cr, p.mpo_dbfs, link);
             } else {
                 // Fully inactive: transparent, the gain releases smoothly to unity.
-                self.limiter.process_released(cl, cr);
+                let link = &self.link_curve[..cl.len()];
+                self.limiter.release_linked(cl, cr, link);
             }
             let (rms, peak) = self.out_meter.update(cl, cr);
             meters.store_out(rms, peak);

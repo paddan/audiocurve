@@ -64,3 +64,22 @@ fn metrics_are_finite_and_complete() {
     assert_eq!(now.len(), 2 * (2 * (9 + 4 + 1 + 1 + 1 + 4 + 1 + 2) + 4));
     assert!(now.values().all(|v| v.is_finite()));
 }
+
+#[test]
+fn opening_after_silence_does_not_apply_full_soft_gain_to_loud_attacks() {
+    use audiocurve_dsp::Handle;
+    use measure::{params, Mode, MILD};
+    let fs = 48000.0;
+    for mode in [Mode::Speech, Mode::Music] {
+        let h = Handle::new(fs, 512).unwrap();
+        h.set_params(&params(&MILD, mode));
+        let mut l = vec![0.0; 48000];
+        l.extend(measure::support::sine(1000.0, -20.0, 0.5, fs));
+        let mut r = l.clone();
+        unsafe { h.process(&mut l, &mut r) };
+        let start = 48000 + h.latency_frames() as usize;
+        let peak = |x: &[f32]| 20.0 * x.iter().map(|v| v.abs()).fold(0.0f32, f32::max).log10();
+        let delta = peak(&l[start..start + 1440]) - peak(&l[68000..]);
+        assert!(delta.abs() < 1.5, "{} onset relative to sustained level: {delta} dB", mode.name());
+    }
+}

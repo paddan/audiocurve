@@ -180,6 +180,11 @@ private struct PrescriptionCase: Decodable {
 
 @Test func gainCurveMatchesRust() {
     let b = BandFitting(gainSoftDB: 60, gainLoudDB: 25, compressionRatio: 4.5)
+    let fixed = BandFitting(gainSoftDB: 6, gainLoudDB: 6, compressionRatio: 1)
+    let mild = BandFitting(gainSoftDB: 12, gainLoudDB: 5, compressionRatio: 1.2)
+    #expect(FittingRule.gainDB(fixed, inputLevelDBFS: -120) == 6)
+    #expect(FittingRule.gainDB(mild, inputLevelDBFS: -120) == 8)
+    #expect(FittingRule.gainDB(b, inputLevelDBFS: -120) == 42)
     #expect(abs(FittingRule.gainDB(b, inputLevelDBFS: -90) - 45) < 1e-9)
     #expect(abs(FittingRule.gainDB(b, inputLevelDBFS: -70) - 60) < 1e-9)
     #expect(abs(FittingRule.gainDB(b, inputLevelDBFS: -60) - 60) < 1e-9)
