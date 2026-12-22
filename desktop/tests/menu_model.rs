@@ -11,6 +11,11 @@ use support::example_profile;
 
 fn start() -> (tempfile::TempDir, AppModel, FakeControl, Instant) {
     let dir = tempfile::tempdir().unwrap();
+    let (m, c, t) = start_in(&dir);
+    (dir, m, c, t)
+}
+
+fn start_in(dir: &tempfile::TempDir) -> (AppModel, FakeControl, Instant) {
     let store = ProfileStore::new(dir.path().to_path_buf());
     let (p, c) = fake();
     let t = Instant::now();
@@ -22,7 +27,7 @@ fn start() -> (tempfile::TempDir, AppModel, FakeControl, Instant) {
         },
         t,
     );
-    (dir, m, c, t)
+    (m, c, t)
 }
 
 /// Ticks at each deadline until there is none or 5 s have passed.
@@ -181,6 +186,43 @@ fn other_host_warning_appears_with_the_app_name() {
     assert!(s.contains(
         &"text AudioCurve is also running in logic10: the sound is processed twice.".to_string()
     ));
+}
+
+#[test]
+fn deleting_an_assigned_profile_checks_the_dash() {
+    let (dir, mut m, _c, t) = start();
+    m.editor.set_profile(example_profile(), t);
+    m.editor.save_as("Example");
+    m.editor.save_as("Other");
+    let id = m.editor.saved[0].id;
+    let aids = m.available_outputs[1].clone();
+    m.levels.output_gain_db = -7.0;
+    m.assign(&aids, Some(id));
+    let assigned = ProfileStore::new(dir.path().to_path_buf()).load_assignments();
+
+    let check_dash = |m: &AppModel, when: &str| {
+        assert_eq!(
+            shape(submenu(&build_menu(m), "Profile for Hearing Aids")),
+            ["check on —", "check off Other"],
+            "{when}"
+        );
+        let a = m.assignments.assignment("aids").expect(when);
+        assert_eq!(a.levels.map(|l| l.output_gain_db), Some(-7.0), "{when}");
+    };
+    m.delete_profile(id);
+    check_dash(&m, "at once");
+    m.quit();
+    drop(m);
+    let (mut m, _c, _t) = start_in(&dir);
+    check_dash(&m, "after a restart");
+    m.quit();
+    drop(m);
+
+    // Deleted by the plugin, which leaves the file as it is.
+    let store = ProfileStore::new(dir.path().to_path_buf());
+    store.save_assignments(&assigned).unwrap();
+    let (m, _c, _t) = start_in(&dir);
+    check_dash(&m, "after a restart with a stale file");
 }
 
 #[test]

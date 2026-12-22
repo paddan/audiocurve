@@ -105,6 +105,14 @@ fn drive(
     panic!("did not get there");
 }
 
+/// Ticks every 10 ms for `ms`, as a running app would.
+fn advance_ms(m: &mut AppModel, t: &mut Instant, ms: u64) {
+    for _ in 0..ms / 10 {
+        *t += Duration::from_millis(10);
+        m.tick(*t);
+    }
+}
+
 fn is_done(m: &mut AppModel, _c: &FakeControl) -> bool {
     matches!(phase(m), Phase::Done(_))
 }
@@ -680,6 +688,37 @@ fn saving_with_use_on_saves_unsaved_edits_and_loads_the_result() {
 }
 
 #[test]
+fn a_measured_profile_can_be_assigned_again() {
+    let (d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    m.hearing_start(t);
+    let mut l = Listener::new(&c);
+    drive(&mut m, &c, &mut t, &mut l, is_done);
+    let blocked = d.path().join("assignments.json");
+    std::fs::create_dir(&blocked).unwrap();
+    m.hearing_save("Quiet room", true);
+    assert_eq!(phase(&mut m), Phase::AssignFailed);
+    assert_eq!(s.list().len(), 1, "the profile itself is saved");
+    m.hearing_save("Quiet room", true);
+    assert_eq!(phase(&mut m), Phase::AssignFailed);
+
+    std::fs::remove_dir(&blocked).unwrap();
+    m.hearing_save("Quiet room", true);
+    assert!(m.hearing().is_none());
+    let list = s.list();
+    assert_eq!(list.len(), 1, "saved once");
+    assert_eq!(list[0].name, "Quiet room");
+    let on_disk = s.load_assignments();
+    assert_eq!(
+        on_disk.assignment("airpods").and_then(|a| a.profile_id),
+        Some(list[0].id)
+    );
+    assert_eq!(m.editor.source_id, Some(list[0].id));
+}
+
+#[test]
 fn saving_without_use_on_keeps_the_loaded_profile_and_its_edits() {
     let (_d, s) = store();
     let (mut m, c, mut t) = start(&s);
@@ -1116,6 +1155,55 @@ fn generator_that_stops_mid_run_stops_the_test() {
     assert_stopped_then_restored(&c);
     assert!(s.pending_volumes().is_empty());
     assert!(!m.testing);
+}
+
+/// A stalled stream or a dropped command: nobody could hear that tone, so it is no answer.
+#[test]
+fn a_tone_that_never_rendered_is_not_a_miss() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    m.hearing_start(t);
+    c.stall_tones(true);
+    while played_tones(&c) == 0 {
+        advance_ms(&mut m, &mut t, 10); // nobody answers
+    }
+    advance_ms(&mut m, &mut t, 5000);
+    assert_eq!(phase(&mut m), Phase::Intro);
+    assert_eq!(
+        m.hearing().unwrap().stop_reason(),
+        Some(StopReason::GeneratorStopped)
+    );
+    assert_eq!(played_tones(&c), 1, "no other level was asked for");
+    assert_stopped_then_restored(&c);
+    assert_eq!(c.volume_log(), ["max:airpods", "restore:airpods"]);
+    assert!(s.pending_volumes().is_empty());
+}
+
+#[test]
+fn a_tone_that_ends_late_gets_its_whole_response_window() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    m.hearing_start(t);
+    c.stall_tones(true);
+    while played_tones(&c) == 0 {
+        advance_ms(&mut m, &mut t, 10);
+    }
+    let Phase::Running(first) = phase(&mut m) else {
+        panic!("not running")
+    };
+    advance_ms(&mut m, &mut t, 1400);
+    c.stall_tones(false); // it ended now, 0.4 s late
+    advance_ms(&mut m, &mut t, 1400);
+    assert_eq!(phase(&mut m), Phase::Running(first.clone()), "still open");
+    m.hearing_respond(t);
+    let Phase::Running(next) = phase(&mut m) else {
+        panic!("not running")
+    };
+    assert!(next.level_hl < first.level_hl, "heard: {first:?} {next:?}");
 }
 
 #[test]

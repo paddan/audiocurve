@@ -119,6 +119,33 @@ fn duplicate_uses_injected_copy_name() {
 }
 
 #[test]
+fn long_names_are_shortened_to_fit_the_copy_suffix() {
+    for length in [54, 55, 56, 60] {
+        let (_dir, store) = temp_store();
+        // Å is one character and two bytes.
+        let x = store.save_new(&"å".repeat(length), &flat()).unwrap();
+        let c1 = store.duplicate(x.id, ProfileStore::default_copy_name).unwrap();
+        let c2 = store.duplicate(x.id, ProfileStore::default_copy_name).unwrap();
+        assert!(c1.name.ends_with("å copy"), "{length}: {}", c1.name);
+        assert!(c2.name.ends_with("å copy 2"), "{length}: {}", c2.name);
+        for c in [&c1, &c2] {
+            let n = c.name.chars().count();
+            assert!(n <= 60 && n >= (length + 5).min(60), "{length}: {n}");
+        }
+        assert_eq!(store.list().len(), 3);
+    }
+}
+
+#[test]
+fn long_names_are_shortened_also_when_the_copy_text_comes_first() {
+    let (_dir, store) = temp_store();
+    let x = store.save_new(&"a".repeat(60), &flat()).unwrap();
+    let name = |base: &str, n: usize| if n == 1 { format!("Kopia av {base}") } else { format!("Kopia {n} av {base}") };
+    assert_eq!(store.duplicate(x.id, name).unwrap().name, format!("Kopia av {}", "a".repeat(51)));
+    assert_eq!(store.duplicate(x.id, name).unwrap().name, format!("Kopia 2 av {}", "a".repeat(49)));
+}
+
+#[test]
 fn delete_removes() {
     let (_dir, store) = temp_store();
     let x = store.save_new("X", &flat()).unwrap();
@@ -187,7 +214,7 @@ fn assignments_round_trip() {
         Some(Uuid::new_v4()),
         Some(LevelSettings { strength: 1.0, input_gain_db: 0.0, output_gain_db: 0.0, tone: 0.0, mpo_dbfs: -3.0, soften_s: 0.0 }),
     );
-    store.save_assignments(&a);
+    store.save_assignments(&a).unwrap();
     assert_eq!(store.load_assignments(), a);
 }
 
@@ -196,7 +223,7 @@ fn active_outputs_store_round_trip() {
     let (dir, store) = temp_store();
     assert_eq!(store.load_active_outputs(), ActiveOutputs::default());
     let a = ActiveOutputs { devices: vec![OutputDevice { uid: "airpods-uid".into(), name: "AirPods Pro".into() }] };
-    store.save_active_outputs(&a);
+    store.save_active_outputs(&a).unwrap();
     assert_eq!(store.load_active_outputs(), a);
     std::fs::write(dir.path().join("outputs.json"), b"not json").unwrap();
     assert_eq!(store.load_active_outputs(), ActiveOutputs::default());

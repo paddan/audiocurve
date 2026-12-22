@@ -14,7 +14,7 @@ use audiocurve_core::store::ProfileStore;
 use chrono::TimeZone;
 use egui::Vec2;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const SIZE: Vec2 = Vec2::new(900.0, 720.0);
 
@@ -293,6 +293,32 @@ fn done_screen_saves_with_default_name() {
             .and_then(|a| a.profile_id)
             .is_some()
     );
+}
+
+#[test]
+fn a_failed_assignment_offers_a_retry_and_leaves_the_saved_name() {
+    let (mut f, mut m) = model(Lang::En);
+    open(&mut m, f.t);
+    run_to_done(&mut m, &mut f);
+    std::fs::create_dir(f.dir.path().join("assignments.json")).unwrap();
+    let mut h = harness(m);
+    h.get_by_label("Save").click();
+    h.run();
+    assert_eq!(phase(h.state_mut()), Phase::AssignFailed);
+    h.get_by_label("The profile was saved, but could not be set for AirPods Pro.");
+    assert!(
+        h.query_by_label("The profile could not be saved.")
+            .is_none()
+    );
+    assert!(h.query_by_label("Discard").is_none(), "it is saved already");
+    assert!(h.get_by_label("Name").accesskit_node().is_disabled());
+    h.get_by_label("Retry").click();
+    h.run();
+    assert_eq!(phase(h.state_mut()), Phase::AssignFailed);
+    h.get_by_label("Close").click();
+    h.run();
+    assert!(h.state_mut().hearing().is_none());
+    assert_eq!(f.store.list().len(), 1);
 }
 
 #[test]

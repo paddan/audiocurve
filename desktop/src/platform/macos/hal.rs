@@ -3,9 +3,10 @@
 
 use std::ffi::c_void;
 use std::fmt;
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
+use std::slice;
 
 use audiocurve_core::outputs::OutputDevice;
 use block2::RcBlock;
@@ -15,13 +16,14 @@ use objc2_core_audio::{
     AudioObjectGetPropertyDataSize, AudioObjectPropertyAddress, AudioObjectPropertyScope,
     AudioObjectRemovePropertyListenerBlock, AudioObjectSetPropertyData,
     kAudioDevicePropertyDeviceUID, kAudioDevicePropertyNominalSampleRate,
-    kAudioDevicePropertyStreams, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioHardwarePropertyDevices, kAudioHardwarePropertyProcessObjectList,
-    kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioHardwarePropertyTranslateUIDToDevice,
-    kAudioObjectPropertyElementMain, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, kAudioObjectUnknown,
-    kAudioProcessPropertyIsRunningOutput,
+    kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyStreams,
+    kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices,
+    kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyTranslatePIDToProcessObject,
+    kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyElementMain,
+    kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput,
+    kAudioObjectSystemObject, kAudioObjectUnknown, kAudioProcessPropertyIsRunningOutput,
 };
+use objc2_core_audio_types::{AudioBuffer, AudioBufferList};
 use objc2_core_foundation::{CFRetained, CFString};
 
 pub type ObjectId = u32;
@@ -262,6 +264,61 @@ pub fn nominal_sample_rate(id: ObjectId) -> Option<f64> {
     (rate > 0.0 && rate.is_finite()).then_some(rate)
 }
 
+/// The channels an output offers, given how many each of its buffers holds: one interleaved
+/// buffer, or several.
+pub fn usable_channels(buffers: &[u32]) -> u32 {
+    buffers.iter().sum()
+}
+
+/// The device's output channels; 0 when they cannot be read.
+pub fn output_channels(id: ObjectId) -> u32 {
+    let mut a = address(
+        kAudioDevicePropertyStreamConfiguration,
+        kAudioObjectPropertyScopeOutput,
+    );
+    let mut size = 0u32;
+    // SAFETY: plain out-parameters.
+    let status = unsafe {
+        AudioObjectGetPropertyDataSize(
+            id,
+            NonNull::from(&mut a),
+            0,
+            ptr::null(),
+            NonNull::from(&mut size),
+        )
+    };
+    if status != 0 || (size as usize) < size_of::<u32>() {
+        return 0;
+    }
+    // `u64`s, so that the list is aligned. Never smaller than one `AudioBufferList`.
+    let bytes = (size as usize).max(size_of::<AudioBufferList>());
+    let mut data = vec![0u64; bytes.div_ceil(size_of::<u64>())];
+    // SAFETY: `data` holds at least `size` writable bytes.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            id,
+            NonNull::from(&mut a),
+            0,
+            ptr::null(),
+            NonNull::from(&mut size),
+            NonNull::new(data.as_mut_ptr()).unwrap().cast(),
+        )
+    };
+    if status != 0 {
+        return 0;
+    }
+    let list = data.as_ptr().cast::<AudioBufferList>();
+    let first = offset_of!(AudioBufferList, mBuffers);
+    let room = (size as usize).saturating_sub(first) / size_of::<AudioBuffer>();
+    // SAFETY: an aligned `AudioBufferList`, zeroed where the HAL wrote nothing.
+    let count = (unsafe { (*list).mNumberBuffers } as usize).min(room);
+    // SAFETY: `count` buffers lie within the `size` bytes the HAL wrote.
+    let buffers =
+        unsafe { slice::from_raw_parts(list.byte_add(first).cast::<AudioBuffer>(), count) };
+    let channels: Vec<u32> = buffers.iter().map(|b| b.mNumberChannels).collect();
+    usable_channels(&channels)
+}
+
 /// The HAL process object for a pid.
 pub fn process_object(pid: i32) -> Option<ObjectId> {
     // SAFETY: the qualifier is a `pid_t`, the result an `AudioObjectID`.
@@ -300,6 +357,16 @@ pub struct Listener {
 
 /// Calls `f` on the main queue whenever the object's global `selector` property changes.
 pub fn listen(object: ObjectId, selector: u32, f: impl Fn() + Send + 'static) -> Listener {
+    listen_in(object, selector, kAudioObjectPropertyScopeGlobal, f)
+}
+
+/// `listen` to the property in `scope`.
+pub fn listen_in(
+    object: ObjectId,
+    selector: u32,
+    scope: AudioObjectPropertyScope,
+    f: impl Fn() + Send + 'static,
+) -> Listener {
     let block: ListenerBlock =
         RcBlock::new(move |_: u32, _: NonNull<AudioObjectPropertyAddress>| {
             // A panic must not unwind into Core Audio.
@@ -307,7 +374,7 @@ pub fn listen(object: ObjectId, selector: u32, f: impl Fn() + Send + 'static) ->
         });
     let mut l = Listener {
         object,
-        address: address(selector, kAudioObjectPropertyScopeGlobal),
+        address: address(selector, scope),
         block,
         registered: false,
     };

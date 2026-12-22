@@ -178,7 +178,7 @@ impl ProfileStore {
         let s = self.saved(id).ok_or(StoreError::NotFound)?;
         let taken: Vec<String> = self.list().into_iter().map(|o| o.name.to_lowercase()).collect();
         let candidate = (1..)
-            .map(|n| copy_name(&s.name, n))
+            .map(|n| names::copy_name(&s.name, n, &copy_name))
             .find(|c| !taken.contains(&c.to_lowercase()))
             .ok_or(StoreError::NameTaken)?;
         self.save_new(&candidate, &s.profile)
@@ -210,9 +210,8 @@ impl ProfileStore {
         files::read(&self.active_outputs_path()).unwrap_or_default()
     }
 
-    /// Best effort, never fails.
-    pub fn save_active_outputs(&self, a: &ActiveOutputs) {
-        let _ = files::write(&self.active_outputs_path(), a);
+    pub fn save_active_outputs(&self, a: &ActiveOutputs) -> Result<(), StoreError> {
+        files::write(&self.active_outputs_path(), a)
     }
 
     /// Missing or corrupt file → no assignments.
@@ -220,9 +219,8 @@ impl ProfileStore {
         files::read(&self.assignments_path()).unwrap_or_default()
     }
 
-    /// Best effort, never fails.
-    pub fn save_assignments(&self, a: &OutputAssignments) {
-        let _ = files::write(&self.assignments_path(), a);
+    pub fn save_assignments(&self, a: &OutputAssignments) -> Result<(), StoreError> {
+        files::write(&self.assignments_path(), a)
     }
 
     // Instance heartbeats

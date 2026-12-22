@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use audiocurve_dsp::{Handle, Meters, Params, Spectrum};
@@ -12,6 +13,7 @@ pub struct Engine {
     sample_rate: f64,
     /// The last `set_params` (UI thread only; the IO thread never touches it).
     last_params: Mutex<Params>,
+    frames: AtomicU64,
 }
 
 impl Engine {
@@ -25,6 +27,7 @@ impl Engine {
             max_frames,
             sample_rate,
             last_params: Mutex::new(Params::unity()),
+            frames: AtomicU64::new(0),
         }
     }
 
@@ -66,11 +69,17 @@ impl Engine {
         self.handle.spectrum()
     }
 
+    /// Frames processed so far. Unchanged means that `meters` still shows an old reading.
+    pub fn frames_processed(&self) -> u64 {
+        self.frames.load(Ordering::Acquire)
+    }
+
     /// # Safety
     /// Call from at most one thread at a time, with at most `max_frames()` frames.
     pub unsafe fn process(&self, l: &mut [f32], r: &mut [f32]) {
         // SAFETY: forwarded caller contract.
         unsafe { self.handle.process(l, r) }
+        self.frames.fetch_add(l.len() as u64, Ordering::Release);
     }
 }
 

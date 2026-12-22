@@ -13,11 +13,10 @@ use audiocurve_core::outputs::{
     ActiveOutputs, OutputAssignments, OutputDevice, OutputSwitchAction, output_switch_actions,
 };
 use audiocurve_core::route::{
-    PermissionState, PluginLoadState, RouteController, RouteEvents, RouteFailure, RouteInputs,
-    RouteTarget,
+    PermissionState, PluginLoadState, RouteController, RouteEvents, RouteInputs, RouteTarget,
 };
-use audiocurve_core::store::ProfileStore;
 use audiocurve_core::store::types::WorkingCopy;
+use audiocurve_core::store::{ProfileStore, StoreError};
 use audiocurve_dsp::Params;
 use uuid::Uuid;
 
@@ -37,8 +36,9 @@ const SAMPLE_RATE: f64 = 48_000.0;
 const MAX_FRAMES: usize = 4096;
 /// Level changes are saved (to `levels.json` and an assigned output) this long after the last change.
 const LEVELS_SAVE_DELAY: Duration = Duration::from_millis(500);
-/// A pending volume that could not be restored yet (device absent or not ready) is retried this often.
-const VOLUME_RETRY_INTERVAL: Duration = Duration::from_secs(2);
+/// A pending volume that could not be restored yet (device absent or not ready) and a failed save
+/// of the output settings are retried this often.
+const RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Something the menu asks of the window system, for the UI to act on (see `take_ui_requests`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +66,10 @@ pub struct AppModel {
     pub available_outputs: Vec<OutputDevice>,
     pub active_outputs: ActiveOutputs,
     pub assignments: OutputAssignments,
+    /// `active_outputs` could not be saved yet, and is ahead of the file.
+    active_outputs_unsaved: bool,
+    /// The same for `assignments`.
+    assignments_unsaved: bool,
     /// Bundle IDs of other hosts that process the sound now.
     pub other_hosts: Vec<String>,
     /// A hearing test owns the output: the route is paused.
@@ -83,7 +87,7 @@ pub struct AppModel {
     /// When the levels are next written to `levels.json`, if they changed.
     levels_file_save_at: Option<Instant>,
     heartbeat_at: Instant,
-    volume_retry_at: Instant,
+    retry_at: Instant,
     auto_level: AutoLevel,
     hearing: Option<HearingSession>,
     shut_down: bool,
@@ -113,7 +117,9 @@ impl AppModel {
             current_output: None,
             available_outputs: Vec::new(),
             active_outputs: store.load_active_outputs(),
-            assignments: store.load_assignments(),
+            assignments: load_assignments(&store),
+            active_outputs_unsaved: false,
+            assignments_unsaved: false,
             other_hosts: Vec::new(),
             testing: false,
             platform,
@@ -126,7 +132,7 @@ impl AppModel {
             levels_save: None,
             levels_file_save_at: None,
             heartbeat_at: now,
-            volume_retry_at: now + VOLUME_RETRY_INTERVAL,
+            retry_at: now + RETRY_INTERVAL,
             auto_level: AutoLevel::new(now),
             hearing: None,
             shut_down: false,
@@ -181,10 +187,11 @@ impl AppModel {
         self.with_hearing(|h, env| h.tick(env, now));
         self.sync_inputs(now);
         self.tick_auto_level(now);
-        if now >= self.volume_retry_at {
-            self.volume_retry_at = now + VOLUME_RETRY_INTERVAL;
+        if now >= self.retry_at {
+            self.retry_at = now + RETRY_INTERVAL;
             // Retries a restore that failed while a reconnected device was not ready yet.
             self.restore_pending_volumes(self.held_volume_uid().as_deref());
+            self.retry_saves();
         }
         let ev = self.controller.tick(now);
         self.handle(ev, now);
@@ -275,7 +282,7 @@ impl AppModel {
             self.levels_save.as_ref().map(|p| p.at),
             self.levels_file_save_at,
             Some(self.heartbeat_at),
-            Some(self.volume_retry_at),
+            Some(self.retry_at),
             self.auto_level.next_deadline(),
             self.hearing
                 .as_ref()
@@ -302,7 +309,7 @@ impl AppModel {
         self.settings.save(self.store.root());
         if on {
             self.permission = PermissionState::Unknown;
-            if *self.route_state() == RouteTarget::Failed(RouteFailure::Plugin) {
+            if self.controller.is_plugin_latched() {
                 let ev = self.controller.retry_plugin(now);
                 self.handle(ev, now);
             }
@@ -384,18 +391,26 @@ impl AppModel {
         }
     }
 
-    /// Ticks or unticks an output in "Active on" and saves the selection.
+    /// Ticks or unticks an output in "Active on" and saves the selection. It applies also when it
+    /// cannot be saved: the sound on that output may be wrong now.
     pub fn set_output_enabled(&mut self, d: &OutputDevice, on: bool, now: Instant) {
         self.active_outputs
             .set_enabled(d, on, &self.available_outputs);
-        self.store.save_active_outputs(&self.active_outputs);
+        self.save_active_outputs();
         self.sync_inputs(now);
         self.apply_params();
     }
 
     /// Assigns a saved profile to an output (None removes the assignment) and saves. A new
     /// assignment copies the current levels. Assigning to the current output loads it at once.
+    /// When it cannot be saved nothing changes, and the error is shown.
     pub fn assign(&mut self, d: &OutputDevice, profile: Option<Uuid>) {
+        if self.try_assign(d, profile).is_err() {
+            self.editor.show_error(tr(OUTPUT_SETTINGS_NOT_SAVED));
+        }
+    }
+
+    fn try_assign(&mut self, d: &OutputDevice, profile: Option<Uuid>) -> Result<(), StoreError> {
         self.flush_levels_save();
         let mut a = self.assignments.clone();
         match profile {
@@ -410,16 +425,35 @@ impl AppModel {
                 a.by_uid.remove(&d.uid);
             }
         }
-        self.set_assignments(a);
+        prune(&mut a, &self.store);
+        if let Err(e) = self.store.save_assignments(&a) {
+            eprintln!("AudioCurve: saving the assignment failed: {e}");
+            return Err(e);
+        }
+        self.assignments = a;
+        self.assignments_unsaved = false;
         if self.current_uid().as_deref() == Some(d.uid.as_str()) {
             self.follow_output();
         }
         self.apply_params();
+        Ok(())
     }
 
     pub fn load_profile(&mut self, id: Uuid, _now: Instant) {
         self.editor.load(id);
         self.apply_params();
+    }
+
+    /// Deletes a saved profile. The outputs it was assigned to keep their levels.
+    pub fn delete_profile(&mut self, id: Uuid) {
+        self.flush_levels_save();
+        self.editor.delete(id);
+        let mut a = self.assignments.clone();
+        prune(&mut a, &self.store);
+        if a != self.assignments {
+            self.assignments = a;
+            self.save_assignments();
+        }
     }
 
     /// The "Try Again" of the latched engine failure.
@@ -442,13 +476,14 @@ impl AppModel {
         self.notice_level_changes(Instant::now());
         self.flush_levels_save();
         self.flush_levels_file();
+        self.retry_saves();
         self.store.remove_heartbeat(std::process::id());
     }
 
     /// Measures the processed level for 3 s and then sets the output gain (Swift
     /// `startAutoLevel`). Ignored while a measurement runs.
     pub fn start_auto_level(&mut self, now: Instant) {
-        self.auto_level.start(now);
+        self.auto_level.start(now, self.engine(), self.params());
     }
 
     pub fn auto_level(&self) -> &AutoLevelUi {
@@ -600,8 +635,10 @@ impl AppModel {
 
     /// Saves the result as a profile (blank name: the default name), assigns it to the test's
     /// output when `assign`, and closes the session. The loaded profile changes only through the
-    /// assignment, and only when the test's output is the current one (Swift `saveMeasured`). On an error the phase becomes `SaveFailed`.
-    /// Only in `Done` or `SaveFailed`, where the test no longer holds the route.
+    /// assignment, and only when the test's output is the current one (Swift `saveMeasured`). On an
+    /// error the phase becomes `SaveFailed`, or `AssignFailed` when only the assignment failed;
+    /// called again, it does what is left. Only in `Done` or one of those, where the test no longer
+    /// holds the route.
     pub fn hearing_save(&mut self, name: &str, assign: bool) {
         let Some(save) = self.hearing.as_mut().and_then(|h| h.measured_save(name)) else {
             return;
@@ -611,8 +648,11 @@ impl AppModel {
             .save_measured(save.id, &save.name, save.profile, save.record)
         {
             Ok(saved) => {
-                if assign {
-                    self.assign(&save.device, Some(saved.id));
+                if assign && self.try_assign(&save.device, Some(saved.id)).is_err() {
+                    if let Some(h) = self.hearing.as_mut() {
+                        h.assign_failed();
+                    }
+                    return;
                 }
                 self.end_hearing_session();
                 self.apply_params();
@@ -655,10 +695,14 @@ impl AppModel {
     }
 
     fn tick_auto_level(&mut self, now: Instant) {
-        let engine = self.engine();
+        if !self.auto_level.is_measuring() {
+            return;
+        }
+        let (engine, params) = (self.engine(), self.params());
+        let running = matches!(self.route_state(), RouteTarget::Running { .. });
         if let Some(g) = self
             .auto_level
-            .sample(now, || engine.meters(), &self.levels)
+            .sample(now, &engine, &params, &self.levels, running)
         {
             self.levels.output_gain_db = g;
         }
@@ -761,7 +805,10 @@ impl AppModel {
         self.current_output = current;
         self.available_outputs = self.platform.audio.outputs();
         if switched {
-            self.assignments = self.store.load_assignments();
+            // What could not be saved is newer than the file.
+            if !self.assignments_unsaved {
+                self.assignments = load_assignments(&self.store);
+            }
             self.follow_output();
             // The old output's route runs until its teardown. With its own engine it keeps its
             // ceiling until then, and none of its sound is left for the new output.
@@ -862,13 +909,53 @@ impl AppModel {
         }
         let mut a = self.assignments.clone();
         a.set_levels(l, &pending.uid);
-        self.set_assignments(a);
+        prune(&mut a, &self.store);
+        self.assignments = a;
+        self.save_assignments();
     }
 
-    /// Prunes references to deleted profiles and saves.
-    fn set_assignments(&mut self, mut a: OutputAssignments) {
-        a.prune(&self.store.list().iter().map(|s| s.id).collect());
-        self.store.save_assignments(&a);
-        self.assignments = a;
+    /// Saves `assignments`. When that fails they stay as they are and are saved later.
+    fn save_assignments(&mut self) {
+        let r = self.store.save_assignments(&self.assignments);
+        note_save(&mut self.editor, &mut self.assignments_unsaved, r);
     }
+
+    /// The same for `active_outputs`.
+    fn save_active_outputs(&mut self) {
+        let r = self.store.save_active_outputs(&self.active_outputs);
+        note_save(&mut self.editor, &mut self.active_outputs_unsaved, r);
+    }
+
+    fn retry_saves(&mut self) {
+        if self.assignments_unsaved {
+            self.save_assignments();
+        }
+        if self.active_outputs_unsaved {
+            self.save_active_outputs();
+        }
+    }
+}
+
+const OUTPUT_SETTINGS_NOT_SAVED: &str = "Could not save the settings for the output";
+
+/// Keeps track of whether a save is still to be done. The first failure in a row is shown.
+fn note_save(editor: &mut Editor, unsaved: &mut bool, r: Result<(), StoreError>) {
+    if let Err(e) = &r
+        && !*unsaved
+    {
+        eprintln!("AudioCurve: saving the output settings failed: {e}");
+        editor.show_error(tr(OUTPUT_SETTINGS_NOT_SAVED));
+    }
+    *unsaved = r.is_err();
+}
+
+/// The saved assignments, without references to profiles that are gone.
+fn load_assignments(store: &ProfileStore) -> OutputAssignments {
+    let mut a = store.load_assignments();
+    prune(&mut a, store);
+    a
+}
+
+fn prune(a: &mut OutputAssignments, store: &ProfileStore) {
+    a.prune(&store.list().iter().map(|s| s.id).collect());
 }

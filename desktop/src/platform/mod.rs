@@ -64,8 +64,13 @@ pub trait Volume {
 
 /// The real one renders core's `ToneSynth`.
 pub trait TestTone {
+    /// Starts a silent generator. `Ok` once the audio thread has asked it for sound; `Err` when
+    /// that does not happen or the output cannot play each ear on its own.
     fn start(&mut self, uid: &str) -> Result<(), String>;
     fn play(&mut self, ear: Ear, frequency_hz: f64, level_dbfs: Option<f64>);
+    /// The audio thread has rendered the latest `play` to its end (a silent one too). Stays false
+    /// when the stream stalls or the tone never reached it.
+    fn is_tone_finished(&self) -> bool;
     /// The generator is started and running (Swift `ToneGenerator.isRunning`).
     fn is_playing(&self) -> bool;
     fn stop(&mut self);

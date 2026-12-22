@@ -8,7 +8,7 @@
 
 **Teknik:** Rust (`dsp/`, `core/`, `desktop/`), Swift (`AU/`, `Packages/AudioCurveCore`), Make.
 
-**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1–4 är genomförda, övriga återstår.
+**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1–5 är genomförda, övriga återstår.
 
 ## Granskningens resultat
 
@@ -39,7 +39,7 @@ Rapporten stämmer. Inget fynd kunde avfärdas, alla 84 kodlänkar pekar rätt o
 - **29b.** Vid 54–56 tecken lyckas första kopian av en profil, men den andra misslyckas. Åtgärdas i 5.5.
 - **35. README säger emot sig själv.** Avsnittet Download beskriver .deb, .rpm och AppImage, men längre ned står "There is no download for Linux yet". Åtgärdas i 7.5.
 - **36. Volymtangenterna når inte enheten när det är tyst (Linux).** Med AudioCurve på och inget ljud som spelas rapporterar PipeWire 1.4.2 ingen volym för AudioCurves sink, och `wpctl set-volume` ändrar inte enheten. När ljud spelas fungerar det. Därför faller `volume_keys_on_audiocurve_reach_the_device_and_the_input_stays_at_unity`, även på koden före etapp 3. Orsaken är inte utredd och andra PipeWire-versioner är inte provade. Inte åtgärdat.
-- **37. AU:n skriver över appens tilldelningar.** AU:n läser `assignments.json` bara när den skapas. Tilldelas en profil till utgången i AU:n skrivs hela filen från den gamla kopian, så tilldelningar som appen har gjort under tiden försvinner. Återskapat: appens tilldelning till en annan utgång var borta efteråt. Fanns före etapp 4. Inte åtgärdat.
+- **37. AU:n och appen skriver över varandras tilldelningar.** AU:n läser `assignments.json` bara när den skapas, och appen bara vid start och utgångsbyte. Båda skriver sedan hela filen från sin egen kopia, så den andras tilldelningar försvinner. Återskapat åt båda hållen: efter en tilldelning i AU:n var appens tilldelning till en annan utgång borta, och efter en nivåändring i appen var AU:ns borta. Fanns före etapp 4. Inte åtgärdat.
 
 ## Gemensamma villkor
 
@@ -266,10 +266,13 @@ Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n sjä
 - `hal::usable_channels(buffers: &[u32]) -> u32`.
 - `FakeControl::stall_tones(bool)`.
 
-- [ ] **Test** `a_tone_that_never_rendered_is_not_a_miss`: `stall_tones(true)` och 5 s framåt. Testet ska stoppa med `GeneratorStopped`, volymen återställas och ingen ny nivå begäras.
-- [ ] **Test** `usable_channels`: `[1]` ger 1, `[2]` ger 2, `[1, 1]` ger 2. En enhet med färre än 2 kanaler ger `Err` från `start`, alltså före volymhöjningen.
-- [ ] **Ändring:** svarsfönstret öppnas när `tones_rendered` ökat. Har det inte skett 1 s efter tonens beräknade slut stoppas testet. På Linux räknas bara `Streaming` som spelande. macOS lyssnar även på `kAudioDevicePropertyStreamConfiguration`.
-- [ ] **Kontroll på hårdvara:** AirPods, eftersom Bluetooth kan starta långsamt. Avgör om 2 s räcker. Kontrollera också hur en monoutgång beter sig på Linux.
+- [x] **Test** `a_tone_that_never_rendered_is_not_a_miss`: `stall_tones(true)` och 5 s framåt. Testet ska stoppa med `GeneratorStopped`, volymen återställas och ingen ny nivå begäras.
+- [x] **Test** `usable_channels`: `[1]` ger 1, `[2]` ger 2, `[1, 1]` ger 2. En enhet med färre än 2 kanaler ger `Err` från `start`, alltså före volymhöjningen.
+- [x] **Ändring:** svarsfönstret öppnas när `tones_rendered` ökat. Har det inte skett 1 s efter tonens beräknade slut stoppas testet. På Linux räknas bara `Streaming` som spelande. macOS lyssnar även på `kAudioDevicePropertyStreamConfiguration`.
+- [ ] **Kontroll på hårdvara:** AirPods, eftersom Bluetooth kan starta långsamt. Avgör om väntetiden räcker.
+- [x] **Kontroll av monoutgång på Linux:** höger örats toner försvann helt men räknades som spelade. `start` nekar nu utgångar med färre än 2 kanaler även där.
+
+**Status: implementerat.** Linuxdelen är körd mot PipeWire 1.4.2 i en container med ett tyst ljudkort, inte på en dator med Linux. AirPods återstår. Avvikelser: `tones_rendered` blev `is_tone_finished()`, som gäller just den senast begärda tonen. En räknare kunde ha ökat av föregående ton. macOS väntar 3 s i stället för 2 på det första ljudanropet, eftersom Bluetooth enligt den tidigare hårdvarutestningen tar omkring 1,5 s. Svarsfönstret räknas från när tonen har spelats klart, inte från det beräknade slutet.
 
 ### 5.2 På ska alltid försöka igen (fynd 28)
 
@@ -277,8 +280,10 @@ Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n sjä
 
 **Gränssnitt:** `RouteController::is_plugin_latched(&self) -> bool`.
 
-- [ ] **Test** `turning_on_retries_a_failed_engine_however_slowly`: två fel, Av, vänta 201 ms, På. Tillståndet ska vara `Running` inom 500 ms. Utan omkoppling får inget nytt försök göras på 30 s.
-- [ ] **Ändring:** `set_enabled(true)` kontrollerar spärren i stället för det synliga tillståndet.
+- [x] **Test** `turning_on_retries_a_failed_engine_however_slowly`: två fel, Av, vänta 201 ms, På. Tillståndet ska vara `Running` inom 500 ms. Utan omkoppling får inget nytt försök göras på 30 s.
+- [x] **Ändring:** `set_enabled(true)` kontrollerar spärren i stället för det synliga tillståndet.
+
+**Status: implementerat.** Testet provar Av i 0, 100, 201 och 5 000 ms.
 
 ### 5.3 Auto level kräver färska värden (fynd 16)
 
@@ -288,9 +293,11 @@ Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n sjä
 
 **Gränssnitt:** `Engine::frames_processed(&self) -> u64`, en `AtomicU64` som ökas i `process`.
 
-- [ ] **Test** `auto_level_needs_a_running_route`: ljudvägen av, starta mätningen och gå fram 4 s. Förstärkningen ska vara kvar på −20 och läget `Idle`.
-- [ ] **Test** `auto_level_stops_when_the_output_or_settings_change`: byt utgång, profil respektive Input level efter 1 s. Förstärkningen ska vara oförändrad.
-- [ ] **Ändring:** en mätpunkt räknas bara om `frames_processed` ökat. Mätningen avbryts efter 500 ms utan nya sampel, eller om motorn, profilen eller nivåerna ändras.
+- [x] **Test** `auto_level_needs_a_running_route`: ljudvägen av, starta mätningen och gå fram 4 s. Förstärkningen ska vara kvar på −20 och läget `Idle`.
+- [x] **Test** `auto_level_stops_when_the_output_or_settings_change`: byt utgång, profil respektive Input level efter 1 s. Förstärkningen ska vara oförändrad.
+- [x] **Ändring:** en mätpunkt räknas bara om `frames_processed` ökat. Mätningen avbryts efter 500 ms utan nya sampel, eller om motorn, profilen eller nivåerna ändras.
+
+**Status: implementerat.** Mätningen avbryts när motorn eller någon av motorns parametrar ändras, alltså även av Bypass. Avvikelse: om ljudvägen är igång men inget ljud kommer visas "Too quiet – play something" i stället för `Idle`.
 
 ### 5.4 Visa misslyckade sparningar och rensa döda val (fynd 20 och 34)
 
@@ -298,17 +305,21 @@ Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n sjä
 
 **Gränssnitt:** `save_assignments` och `save_active_outputs` returnerar `Result<(), StoreError>`. `AppModel::delete_profile(&mut self, id: Uuid)`. `Phase::AssignFailed`.
 
-- [ ] **Test** `a_failed_assignment_is_reported_and_not_kept`: skapa en katalog som heter `assignments.json` och tilldela. `m.assignments` ska vara oförändrad och `editor.error` satt.
-- [ ] **Test** `a_measured_profile_can_be_assigned_again`: samma fel vid sparning av hörseltestet ger `AssignFailed`. Efter att katalogen tagits bort och Retry valts finns exakt en ny profil, och den är tilldelad.
-- [ ] **Test** `deleting_an_assigned_profile_checks_the_dash`: exakt ett val är ikryssat, `—`, både direkt och efter omstart. Utgångens nivåer finns kvar.
-- [ ] **Ändring:** gränssnittet tar bort profiler via `delete_profile`, som även rensar tilldelningarna. Tilldelningar rensas också vid inläsning. Om nivåerna inte kan sparas behålls de i minnet, felet visas en gång och sparningen försöks igen.
+- [x] **Test** `a_failed_assignment_is_reported_and_not_kept`: skapa en katalog som heter `assignments.json` och tilldela. `m.assignments` ska vara oförändrad och `editor.error` satt.
+- [x] **Test** `a_measured_profile_can_be_assigned_again`: samma fel vid sparning av hörseltestet ger `AssignFailed`. Efter att katalogen tagits bort och Retry valts finns exakt en ny profil, och den är tilldelad.
+- [x] **Test** `deleting_an_assigned_profile_checks_the_dash`: exakt ett val är ikryssat, `—`, både direkt och efter omstart. Utgångens nivåer finns kvar.
+- [x] **Ändring:** gränssnittet tar bort profiler via `delete_profile`, som även rensar tilldelningarna. Tilldelningar rensas också vid inläsning. Om nivåerna inte kan sparas behålls de i minnet, felet visas en gång och sparningen försöks igen.
+
+**Status: implementerat.** Misslyckade nivåsparningar försöks igen var 2:a sekund och vid avslut. Tillkommit: ett val i Active on som inte kan sparas gäller ändå direkt, felet visas och sparningen försöks igen. Annars skulle en utgång inte gå att stänga av när disken är full. I `AssignFailed` är namnet låst, eftersom profilen redan är sparad, och Discard heter Close. Två nya texter finns på alla åtta språk.
 
 ### 5.5 Kopiera profiler med långa namn (fynd 29 och 29b)
 
 **Filer:** `core/src/store/{mod,names}.rs`, `ProfileStore.swift`, test i `core/tests/profile_store.rs` och `ProfileStoreTests.swift`.
 
-- [ ] **Test:** namn med 54, 55, 56 och 60 tecken kopieras två gånger. Alla fyra namn ska vara unika, högst 60 tecken och sluta med ` copy` respektive ` copy 2`. Lägg till ett fall där `copy_name` sätter texten före namnet.
-- [ ] **Ändring:** är kandidaten längre än 60 tecken kortas basnamnet med överskottet och kandidaten skapas på nytt, före kontrollen av upptagna namn.
+- [x] **Test:** namn med 54, 55, 56 och 60 tecken kopieras två gånger. Alla fyra namn ska vara unika, högst 60 tecken och sluta med ` copy` respektive ` copy 2`. Lägg till ett fall där `copy_name` sätter texten före namnet.
+- [x] **Ändring:** är kandidaten längre än 60 tecken kortas basnamnet med överskottet och kandidaten skapas på nytt, före kontrollen av upptagna namn.
+
+**Status: implementerat** i Rust och Swift.
 
 ---
 

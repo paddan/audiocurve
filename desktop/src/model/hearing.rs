@@ -11,8 +11,10 @@
 //!
 //! The Swift run loop is a state machine here: `tick(now)` runs what is due and
 //! `next_deadline()` says when to call it next. Per presentation: the gap, the tone
-//! (`ToneSynth::DURATION`), then the response window. A press ends the window early; no press is
-//! "not heard". The environment is checked every `CHECK_INTERVAL`.
+//! (`ToneSynth::DURATION`), then the response window, which opens when the generator has rendered
+//! the whole tone. A press ends the window early; no press is "not heard". A tone that is not
+//! rendered stops the test: it must not count as missed. The environment is checked every
+//! `CHECK_INTERVAL`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -35,6 +37,10 @@ use crate::platform::{Activity, TestTone, Volume};
 /// Time to answer after the tone ends.
 const RESPONSE_WINDOW: Duration = Duration::from_millis(1500);
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// How long after its end a tone may still be rendering before the test stops.
+const TONE_GRACE: Duration = Duration::from_secs(1);
+/// How often a tone that should have ended is looked at.
+const TONE_POLL: Duration = Duration::from_millis(20);
 /// Below this the generator cannot render the highest test tones (Swift
 /// `ToneGenerator.minimumSampleRate`).
 const MIN_SAMPLE_RATE: f64 = 44_100.0;
@@ -46,6 +52,8 @@ pub enum Phase {
     Paused(PauseReason),
     Done(HearingTestResult),
     SaveFailed,
+    /// The profile is saved, but could not be assigned to the output.
+    AssignFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,14 +79,18 @@ pub enum StopReason {
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Gap(Instant),
-    Tone(Instant),
+    /// Looked at next at `at`; given up at `give_up`.
+    Tone {
+        at: Instant,
+        give_up: Instant,
+    },
     Window(Instant),
 }
 
 impl Step {
     fn due(self) -> Instant {
         match self {
-            Step::Gap(t) | Step::Tone(t) | Step::Window(t) => t,
+            Step::Gap(t) | Step::Tone { at: t, .. } | Step::Window(t) => t,
         }
     }
 }
@@ -334,10 +346,24 @@ impl HearingSession {
                     }
                     self.heard = false;
                     env.tone.play(p.ear, p.frequency_hz, p.level_dbfs);
-                    let tone = Duration::from_secs_f64(ToneSynth::DURATION);
-                    self.step = Some(Step::Tone(now + tone));
+                    let end = now + Duration::from_secs_f64(ToneSynth::DURATION);
+                    self.step = Some(Step::Tone {
+                        at: end,
+                        give_up: end + TONE_GRACE,
+                    });
                 }
-                Step::Tone(end) => self.step = Some(Step::Window(end + RESPONSE_WINDOW)),
+                Step::Tone { .. } if env.tone.is_tone_finished() => {
+                    self.step = Some(Step::Window(now + RESPONSE_WINDOW));
+                }
+                Step::Tone { give_up, .. } if now >= give_up => {
+                    eprintln!("AudioCurve: the hearing test's tone was not played to its end");
+                    self.stop(env, Some(StopReason::GeneratorStopped));
+                    return;
+                }
+                Step::Tone { give_up, .. } => {
+                    let at = (now + TONE_POLL).min(give_up);
+                    self.step = Some(Step::Tone { at, give_up });
+                }
                 Step::Window(_) => self.answer(env, now),
             }
         }
@@ -371,7 +397,7 @@ impl HearingSession {
                     self.refresh_checks(env);
                 }
             }
-            Phase::Done(_) | Phase::SaveFailed => {}
+            Phase::Done(_) | Phase::SaveFailed | Phase::AssignFailed => {}
         }
     }
 
@@ -427,7 +453,7 @@ impl HearingSession {
     /// "I hear it". Counts only while a tone or its response window is open.
     pub(crate) fn respond(&mut self, env: &mut Env, now: Instant) {
         if matches!(self.phase, Phase::Running(_))
-            && matches!(self.step, Some(Step::Tone(_) | Step::Window(_)))
+            && matches!(self.step, Some(Step::Tone { .. } | Step::Window(_)))
         {
             self.heard = true;
             self.answer(env, now);
@@ -492,9 +518,12 @@ impl HearingSession {
         self.end_active(env);
     }
 
-    /// What to save, in `Done` or after a failed save; None otherwise.
+    /// What to save, in `Done` or after a failed save or assignment; None otherwise.
     pub(crate) fn measured_save(&mut self, name: &str) -> Option<MeasuredSave> {
-        if !matches!(self.phase, Phase::Done(_) | Phase::SaveFailed) {
+        if !matches!(
+            self.phase,
+            Phase::Done(_) | Phase::SaveFailed | Phase::AssignFailed
+        ) {
             return None;
         }
         let (result, device, calibration) = (
@@ -534,6 +563,10 @@ impl HearingSession {
 
     pub(crate) fn save_failed(&mut self) {
         self.phase = Phase::SaveFailed;
+    }
+
+    pub(crate) fn assign_failed(&mut self) {
+        self.phase = Phase::AssignFailed;
     }
 
     // MARK: Running

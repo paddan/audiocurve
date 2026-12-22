@@ -182,6 +182,12 @@ impl RouteController {
         self.take_events()
     }
 
+    /// The engine failed twice within `DEATH_WINDOW`, and only `retry_plugin` starts it again. Also
+    /// true while AudioCurve is off, when `state` does not show it.
+    pub fn is_plugin_latched(&self) -> bool {
+        self.plugin_failed
+    }
+
     /// Leaves `Failed(Plugin)`: clears the latch and asks for a reload.
     pub fn retry_plugin(&mut self, now: Instant) -> RouteEvents {
         if self.is_shut_down {

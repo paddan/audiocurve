@@ -2,7 +2,9 @@
 //! (no aggregate) rendering core's `ToneSynth` into the device's first two channels, silence on
 //! the rest.
 //!
-//! Safety: the generator starts silent; every tone is limited to the per-frequency cap
+//! Safety: the generator starts silent, and only on an output with a channel per ear; `start`
+//! returns once the IO block has run, so the volume is never raised for a device that does not
+//! play; every tone is limited to the per-frequency cap
 //! (`TestCalibration::cap_dbfs`) here and again per sample in `ToneSynth`; a non-finite level or
 //! a frequency outside the test range plays as silence; the IO block zeroes any non-finite
 //! sample. The UI thread hands tones to the IO block through a lock-free command slot; the IO
@@ -14,6 +16,7 @@ use std::ptr::{self, NonNull};
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
+use std::time::{Duration, Instant};
 
 use audiocurve_core::profile::Ear;
 use audiocurve_core::tone::ToneSynth;
@@ -22,6 +25,7 @@ use objc2_core_audio::{
     AudioDeviceCreateIOProcIDWithBlock, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID,
     AudioDeviceStart, AudioDeviceStop, kAudioDevicePropertyDeviceIsAlive,
     kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioDevicePropertyNominalSampleRate,
+    kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput,
 };
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
 
@@ -30,7 +34,7 @@ use super::route::{IoBlock, SAMPLE, buffers_mut, frame_count, mark_render_thread
 use crate::platform::TestTone;
 
 pub use crate::platform::tone_guard::FREQUENCY_RANGE;
-use crate::platform::tone_guard::sanitize;
+use crate::platform::tone_guard::{check_channels, sanitize};
 
 /// Below this the top test frequencies sit at or near Nyquist and play as silence (a headset in
 /// call mode runs at 16 kHz); the test refuses to run (Swift `ToneGenerator.minimumSampleRate`).
@@ -46,6 +50,9 @@ pub fn check_rate(rate: f64) -> Result<(), String> {
         ))
     }
 }
+
+/// How long `start` waits for the first IO cycle. A Bluetooth output takes about 1.5 s.
+const START_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Command {
@@ -72,6 +79,8 @@ struct Slot {
     level: AtomicU64,
     /// Generation of the latest command that finished rendering.
     finished: AtomicU64,
+    /// The IO block has run.
+    started: AtomicBool,
 }
 
 impl Slot {
@@ -82,6 +91,7 @@ impl Slot {
             frequency: AtomicU64::new(0),
             level: AtomicU64::new(f64::NAN.to_bits()),
             finished: AtomicU64::new(0),
+            started: AtomicBool::new(false),
         }
     }
 
@@ -139,6 +149,18 @@ impl Slot {
             _ => Command::Silence,
         };
         Some((s1, command))
+    }
+
+    /// Waits until the IO block has run. False when it has not within `timeout`.
+    fn wait_started(&self, timeout: Duration) -> bool {
+        let since = Instant::now();
+        while !self.started.load(Ordering::Acquire) {
+            if since.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
     }
 
     /// Generation of the latest command posted.
@@ -228,6 +250,7 @@ impl ToneRender {
             unsafe { write_channels(out, offset, l, r) };
             offset += n;
         }
+        self.slot.started.store(true, Ordering::Release);
         let generation = self.seen.get() / 2;
         if synth.is_finished() && self.slot.finished.load(Ordering::Relaxed) != generation {
             self.slot.finished.store(generation, Ordering::Release);
@@ -289,13 +312,15 @@ impl Drop for Running {
     }
 }
 
-/// Is the device still alive, running, and at the rate the synth was built for?
+/// Is the device still alive, running, at the rate the synth was built for and with a channel
+/// per ear?
 fn device_still_ok(device: ObjectId, rate: f64) -> bool {
     // SAFETY: both properties are `UInt32`.
     let flag = |selector| unsafe { hal::get(device, selector, 0u32) }.is_ok_and(|v| v != 0);
     flag(kAudioDevicePropertyDeviceIsAlive)
         && flag(kAudioDevicePropertyDeviceIsRunningSomewhere)
         && hal::nominal_sample_rate(device) == Some(rate)
+        && check_channels(hal::output_channels(device)).is_ok()
 }
 
 /// The real `TestTone`.
@@ -309,16 +334,12 @@ impl MacTestTone {
         MacTestTone::default()
     }
 
-    /// A tone (or silent catch trial) posted by `play` has not finished rendering yet.
-    pub fn is_tone_sounding(&self) -> bool {
-        self.running.as_ref().is_some_and(|r| r.slot.is_sounding())
-    }
-
     fn start_on(uid: &str) -> Result<Running, String> {
         let device = hal::device_by_uid(uid).ok_or_else(|| format!("output {uid} not found"))?;
         let rate = hal::nominal_sample_rate(device)
             .ok_or_else(|| format!("the sample rate of {uid} cannot be read"))?;
         check_rate(rate)?;
+        check_channels(hal::output_channels(device))?;
         let slot = Arc::new(Slot::new());
         let mut running = Running {
             device,
@@ -362,17 +383,25 @@ impl MacTestTone {
             kAudioDevicePropertyDeviceIsRunningSomewhere,
             kAudioDevicePropertyNominalSampleRate,
         ];
+        let ok = running.device_ok.clone();
+        let check = move || {
+            if !device_still_ok(device, rate) {
+                ok.store(false, Ordering::Relaxed);
+            }
+        };
         running.listeners = watched
             .into_iter()
-            .map(|selector| {
-                let ok = running.device_ok.clone();
-                hal::listen(device, selector, move || {
-                    if !device_still_ok(device, rate) {
-                        ok.store(false, Ordering::Relaxed);
-                    }
-                })
-            })
+            .map(|selector| hal::listen(device, selector, check.clone()))
             .collect();
+        running.listeners.push(hal::listen_in(
+            device,
+            kAudioDevicePropertyStreamConfiguration,
+            kAudioObjectPropertyScopeOutput,
+            check,
+        ));
+        if !running.slot.wait_started(START_WAIT) {
+            return Err(format!("{uid} did not start to play"));
+        }
         Ok(running)
     }
 }
@@ -398,6 +427,10 @@ impl TestTone for MacTestTone {
             frequency_hz,
             level_dbfs,
         });
+    }
+
+    fn is_tone_finished(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| !r.slot.is_sounding())
     }
 
     fn is_playing(&self) -> bool {
@@ -534,6 +567,16 @@ mod tests {
         assert!(slot.is_sounding(), "not yet the full duration");
         assert!(cycle(&r, 512, 2).iter().all(|&x| x == 0.0));
         assert!(!slot.is_sounding());
+    }
+
+    #[test]
+    fn a_start_waits_for_the_first_io_cycle() {
+        let slot = Arc::new(Slot::new());
+        assert!(!slot.wait_started(Duration::from_millis(20)));
+        let waiting = slot.clone();
+        let t = std::thread::spawn(move || waiting.wait_started(Duration::from_secs(10)));
+        cycle(&ToneRender::new(slot, RATE), 512, 2);
+        assert!(t.join().unwrap());
     }
 
     #[test]

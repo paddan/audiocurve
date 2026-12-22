@@ -69,14 +69,14 @@ impl Noise {
 /// The noise generator doubles as the lock that keeps `process` on one thread at a time.
 type Source = Arc<Mutex<Noise>>;
 
-fn run_noise(engine: &Engine, source: &Source, frames: usize) {
+fn run_noise(engine: &Engine, source: &Source, frames: usize, gain: f32) {
     let mut noise = source.lock().unwrap_or_else(|e| e.into_inner());
     let block = engine.max_frames().min(512);
     let mut done = 0;
     while done < frames {
         let n = block.min(frames - done);
-        let mut l: Vec<f32> = (0..n).map(|_| noise.next()).collect();
-        let mut r: Vec<f32> = (0..n).map(|_| noise.next()).collect();
+        let mut l: Vec<f32> = (0..n).map(|_| gain * noise.next()).collect();
+        let mut r: Vec<f32> = (0..n).map(|_| gain * noise.next()).collect();
         // SAFETY: the `Mutex` held above allows one caller at a time; `n <= max_frames`.
         unsafe { engine.process(&mut l, &mut r) };
         done += n;
@@ -104,8 +104,10 @@ struct FakeState {
     route_log: Vec<String>,
     running: Option<Running>,
     realtime: Arc<AtomicBool>,
+    silent: bool,
     launch_at_login: bool,
     tone_playing: bool,
+    tones_stalled: bool,
     fail_restores: usize,
     on_set_max: Option<SetMaxHook>,
     on_tear_down: Option<TearDownHook>,
@@ -234,6 +236,11 @@ impl FakeControl {
         self.0.borrow_mut().tone_playing = false;
     }
 
+    /// While on, no test tone is rendered to its end, though the generator says it runs.
+    pub fn stall_tones(&self, on: bool) {
+        self.0.borrow_mut().tones_stalled = on;
+    }
+
     /// Route, tone and volume calls in order, as `route:<entry>`, `tone:<entry>` and
     /// `volume:<entry>` with the entries of `route_log`, `tone_log` and `volume_log`.
     pub fn event_log(&self) -> Vec<String> {
@@ -292,8 +299,14 @@ impl FakeControl {
         self.0.borrow().running.as_ref().map(|r| r.id)
     }
 
+    /// Makes `pump` send digital silence instead of noise.
+    pub fn set_silent(&self, on: bool) {
+        self.0.borrow_mut().silent = on;
+    }
+
     /// Runs `frames` frames of -20 dBFS pink noise through the running route's engine, now.
     pub fn pump(&self, frames: usize) {
+        let gain = if self.0.borrow().silent { 0.0 } else { 1.0 };
         let target = self
             .0
             .borrow()
@@ -301,7 +314,7 @@ impl FakeControl {
             .as_ref()
             .map(|r| (r.engine.clone(), r.source.clone()));
         if let Some((engine, source)) = target {
-            run_noise(&engine, &source, frames);
+            run_noise(&engine, &source, frames, gain);
         }
     }
 }
@@ -330,8 +343,10 @@ pub fn fake() -> (Platform, FakeControl) {
         route_log: Vec::new(),
         running: None,
         realtime: Arc::new(AtomicBool::new(false)),
+        silent: false,
         launch_at_login: false,
         tone_playing: false,
+        tones_stalled: false,
         fail_restores: 0,
         on_set_max: None,
         on_tear_down: None,
@@ -416,7 +431,7 @@ impl RouteBuilder for FakeBuilder {
             let stop = stop.clone();
             std::thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
-                    run_noise(&engine, &source, REALTIME_BLOCK);
+                    run_noise(&engine, &source, REALTIME_BLOCK, 1.0);
                     std::thread::sleep(Duration::from_millis(10));
                 }
             })
@@ -554,6 +569,12 @@ impl TestTone for FakeTone {
 
     fn is_playing(&self) -> bool {
         self.0.0.borrow().tone_playing
+    }
+
+    /// The fake keeps no time: a tone is finished whenever the model looks.
+    fn is_tone_finished(&self) -> bool {
+        let s = self.0.0.borrow();
+        s.tone_playing && !s.tones_stalled
     }
 
     fn stop(&mut self) {

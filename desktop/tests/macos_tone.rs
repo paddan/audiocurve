@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use audiocurve_app::platform::TestTone;
 use audiocurve_app::platform::macos::hal;
 use audiocurve_app::platform::macos::tone::{MacTestTone, check_rate};
+use audiocurve_app::platform::tone_guard::check_channels;
 use audiocurve_core::profile::Ear;
 
 fn enabled() -> bool {
@@ -23,6 +24,20 @@ fn tone_rejects_low_sample_rate() {
     assert!(check_rate(22_050.0).is_ok());
     assert!(check_rate(44_100.0).is_ok());
     assert!(check_rate(48_000.0).is_ok());
+}
+
+#[test]
+fn an_output_without_a_channel_per_ear_is_refused() {
+    // One interleaved buffer, or one buffer per channel.
+    assert_eq!(hal::usable_channels(&[]), 0);
+    assert_eq!(hal::usable_channels(&[1]), 1);
+    assert_eq!(hal::usable_channels(&[2]), 2);
+    assert_eq!(hal::usable_channels(&[1, 1]), 2);
+    assert_eq!(hal::usable_channels(&[2, 6]), 8);
+    assert!(check_channels(0).is_err());
+    assert!(check_channels(1).is_err());
+    assert!(check_channels(2).is_ok());
+    assert!(check_channels(8).is_ok());
 }
 
 #[test]
@@ -59,20 +74,19 @@ fn start_play_silent_and_stop_on_default_output() {
 
     // Silent catch trial only: never an audible tone from a test.
     g.0.play(Ear::Left, 1000.0, None);
-    assert!(g.0.is_tone_sounding());
-    std::thread::sleep(Duration::from_millis(1200));
-    assert!(g.0.is_playing(), "still running after the tone");
-    // A Bluetooth output takes ~1.5 s before its first IO callback.
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while g.0.is_tone_sounding() && Instant::now() < deadline {
+    assert!(!g.0.is_tone_finished());
+    // `start` waited for the IO thread, so the tone ends on time also on Bluetooth.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !g.0.is_tone_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        !g.0.is_tone_sounding(),
+        g.0.is_tone_finished(),
         "the IO thread rendered the whole tone"
     );
+    assert!(g.0.is_playing(), "still running after the tone");
 
     g.0.stop();
     assert!(!g.0.is_playing());
-    assert!(!g.0.is_tone_sounding());
+    assert!(!g.0.is_tone_finished());
 }

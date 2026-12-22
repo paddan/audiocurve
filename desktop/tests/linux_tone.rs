@@ -122,6 +122,8 @@ fn the_tone_plays_on_the_device_not_through_audiocurve() {
     assert!(tone.is_playing());
     assert_eq!(tone.sample_rate(&current.uid), 48_000.0);
     tone.play(Ear::Left, 1000.0, Some(-40.0));
+    let asked = Instant::now();
+    assert!(!tone.is_tone_finished());
     wait_for("the tone linked to the device", || {
         !linked_to("audiocurve-tone").is_empty()
     });
@@ -130,12 +132,67 @@ fn the_tone_plays_on_the_device_not_through_audiocurve() {
         targets.iter().all(|t| *t == device_sink),
         "the tone plays into {targets:?}"
     );
+    while !tone.is_tone_finished() {
+        assert!(asked.elapsed() < Duration::from_secs(2), "the tone's end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        asked.elapsed() > Duration::from_millis(900),
+        "a whole tone in {:?}",
+        asked.elapsed()
+    );
     tone.stop();
     assert!(!tone.is_playing());
+    assert!(!tone.is_tone_finished());
     wait_for("the tone to go", || linked_to("audiocurve-tone").is_empty());
 
     route.tear_down();
     drop(builder);
+}
+
+/// A silent output that counts as one of the session's, since it says it plays over the network.
+struct NullSink(&'static str);
+impl NullSink {
+    fn new(name: &'static str, position: &str) -> NullSink {
+        let props = format!(
+            "{{ factory.name=support.null-audio-sink node.name={name} media.class=Audio/Sink \
+             node.network=true object.linger=true audio.position=[{position}] }}"
+        );
+        let made = Command::new("pw-cli")
+            .args(["create-node", "adapter", &props])
+            .output();
+        assert!(made.expect("pw-cli").status.success());
+        NullSink(name)
+    }
+}
+impl Drop for NullSink {
+    fn drop(&mut self) {
+        let _ = Command::new("pw-cli").args(["destroy", self.0]).output();
+    }
+}
+
+/// Its only channel is the left one, so the right ear's tones would be lost and count as missed.
+#[test]
+fn a_mono_output_is_refused() {
+    if !hw() {
+        return;
+    }
+    let _stereo = NullSink::new("audiocurve-test-stereo", "FL FR");
+    let _mono = NullSink::new("audiocurve-test-mono", "MONO");
+    let pw = Arc::new(Pw::start(EventQueue::new(Arc::new(|| {}))).expect("pipewire"));
+    wait_for("the test's outputs", || {
+        let g = pw.graph();
+        let has = |name: &str| g.sinks.iter().any(|s| s.name == name);
+        has("audiocurve-test-stereo") && has("audiocurve-test-mono")
+    });
+    let mut tone = LinuxTestTone::new(pw.clone());
+    tone.start("net:audiocurve-test-stereo")
+        .expect("two channels");
+    tone.stop();
+    let refused = tone.start("net:audiocurve-test-mono");
+    assert!(refused.is_err_and(|e| e.contains("1 channel")));
+    assert!(!tone.is_playing());
+    wait_for("the tone to go", || linked_to("audiocurve-tone").is_empty());
 }
 
 #[test]

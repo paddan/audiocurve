@@ -72,6 +72,8 @@ pub struct SinkNode {
     pub bluez_codec: Option<String>,
     /// `node.network`: it plays over the network (AirPlay, RTP), not to a local device.
     pub network: bool,
+    /// Its input ports, one per channel. 0 until the session manager has set it up.
+    pub channels: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -791,6 +793,7 @@ fn node_listener(node: &Node, id: u32, shared: Weak<Shared>) -> NodeListener {
                         rate: get("audio.rate").and_then(|v| v.parse().ok()),
                         bluez_codec: get("api.bluez5.codec"),
                         network: get("node.network").as_deref() == Some("true"),
+                        channels: info.n_input_ports(),
                     };
                     shared.update(|g| match g.sinks.iter_mut().find(|s| s.id == id) {
                         Some(s) => *s = sink,

@@ -107,14 +107,17 @@ pub fn show(ui: &mut Ui, m: &mut AppModel, now: Instant) {
         Phase::Running(p) => running(ui, m, p, now),
         Phase::Paused(reason) => paused(ui, m, &v, *reason, now),
         Phase::Done(r) => result(ui, m, &v, r, form_id, now),
-        Phase::SaveFailed => {
+        Phase::SaveFailed | Phase::AssignFailed => {
             let r = m.hearing().and_then(|h| h.result().cloned());
             if let Some(r) = r {
                 result(ui, m, &v, &r, form_id, now);
             }
         }
     }
-    if !matches!(v.phase, Phase::Done(_) | Phase::SaveFailed) {
+    if !matches!(
+        v.phase,
+        Phase::Done(_) | Phase::SaveFailed | Phase::AssignFailed
+    ) {
         ui.data_mut(|d| d.remove::<SaveForm>(form_id));
     }
 }
@@ -466,8 +469,11 @@ fn result(
             name: v.default_name.clone(),
             assign: true,
         });
+    // Then the profile is saved under this name, and only its output is left.
+    let assign_failed = v.phase == Phase::AssignFailed;
     ui.horizontal(|ui| {
-        ui.add(
+        ui.add_enabled(
+            !assign_failed,
             TextEdit::singleline(&mut form.name)
                 .hint_text(tr("Name"))
                 .desired_width(320.0),
@@ -478,13 +484,16 @@ fn result(
     ui.data_mut(|d| d.insert_temp(form_id, form.clone()));
 
     ui.horizontal(|ui| {
-        let failed = v.phase == Phase::SaveFailed;
-        if failed {
+        let failed = assign_failed || v.phase == Phase::SaveFailed;
+        if assign_failed {
+            let text = "The profile was saved, but could not be set for %@.";
+            warning(ui, &trf(text, &[&v.device_name]));
+        } else if failed {
             warning(ui, &tr("The profile could not be saved."));
         }
         let save = prominent(ui, &tr(if failed { "Retry" } else { "Save" }), true).clicked();
-        let discard = ui.button(tr("Discard")).clicked();
-        if discard {
+        let leave = if assign_failed { "Close" } else { "Discard" };
+        if ui.button(tr(leave)).clicked() {
             m.hearing_discard(now);
         } else if save || (!failed && default_action(ui)) {
             m.hearing_save(&form.name, form.assign);
