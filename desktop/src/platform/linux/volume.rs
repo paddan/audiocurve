@@ -154,4 +154,8 @@ impl Volume for LinuxVolume {
     fn is_settable(&self, uid: &str) -> bool {
         self.route(uid).is_some()
     }
+
+    fn is_ready(&self) -> bool {
+        self.pw.is_connected()
+    }
 }

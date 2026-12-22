@@ -8,7 +8,7 @@
 
 **Teknik:** Rust (`dsp/`, `core/`, `desktop/`), Swift (`AU/`, `Packages/AudioCurveCore`), Make.
 
-**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1 är genomförd, övriga återstår.
+**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1–3 är genomförda, övriga återstår.
 
 ## Granskningens resultat
 
@@ -38,6 +38,7 @@ Rapporten stämmer. Inget fynd kunde avfärdas, alla 84 kodlänkar pekar rätt o
 - **5b. Den gamla utgången får den nya utgångens tak.** Vid varje byte får den ännu körande utgången den nya profilen och det nya taket tills den rivs, cirka 200 ms. Med taket 0,1 på A uppmättes 0,8168 på A, alltså 18 dB över. Till skillnad från fynd 5 krävs inga uteblivna anrop. Åtgärdas i 1.1.
 - **29b.** Vid 54–56 tecken lyckas första kopian av en profil, men den andra misslyckas. Åtgärdas i 5.5.
 - **35. README säger emot sig själv.** Avsnittet Download beskriver .deb, .rpm och AppImage, men längre ned står "There is no download for Linux yet". Åtgärdas i 7.5.
+- **36. Volymtangenterna når inte enheten när det är tyst (Linux).** Med AudioCurve på och inget ljud som spelas rapporterar PipeWire 1.4.2 ingen volym för AudioCurves sink, och `wpctl set-volume` ändrar inte enheten. När ljud spelas fungerar det. Därför faller `volume_keys_on_audiocurve_reach_the_device_and_the_input_stays_at_unity`, även på koden före etapp 3. Orsaken är inte utredd och andra PipeWire-versioner är inte provade. Inte åtgärdat.
 
 ## Gemensamma villkor
 
@@ -126,7 +127,7 @@ Målet är en enda startordning: rätt enhet → andra instanser → riv ljudvä
 - [x] **Test** `only_saved_elements_are_raised`: kopian har element 1, enheten har 1 och 2. `set_max` returnerar `false` och element 2 är orört.
 - [x] **Ändring:** `raise_volume` går till manuell volym bara när `is_settable` är `false`. Saknad kopia eller skrivfel på en inställbar enhet ger `false`. Båda plattformarna kontrollerar att enhetens inställbara element är desamma som i kopian innan något skrivs. På Linux räknas kanalelementen; element 0 är medelvärdet.
 
-**Status: implementerat.** Jämförelsen ligger i `VolumeSnapshot::has_exactly` i core och används av båda plattformarna. Tillkommit: `a_volume_that_cannot_be_read_stops_the_start` och `every_channel_is_raised_and_gets_its_own_volume_back`. En enhet på macOS med en inställbar kanal som aldrig går att läsa nekas nu; tidigare hoppades kanalen över. Linuxkoden är bara provad mot ersättningstyper för PipeWire, inte på en Linuxmaskin.
+**Status: implementerat.** Jämförelsen ligger i `VolumeSnapshot::has_exactly` i core och används av båda plattformarna. Tillkommit: `a_volume_that_cannot_be_read_stops_the_start` och `every_channel_is_raised_and_gets_its_own_volume_back`. En enhet på macOS med en inställbar kanal som aldrig går att läsa nekas nu; tidigare hoppades kanalen över. På Linux är höjning och återställning provade mot PipeWire 1.4.2 (etapp 3), men nekandet när kanalerna inte stämmer bara mot ersättningstyper.
 
 ### 2.3 Riv ljudvägen före volymhöjningen (fynd 7 och 9)
 
@@ -161,7 +162,7 @@ Målet är en enda startordning: rätt enhet → andra instanser → riv ljudvä
 
 ## Etapp 3. Linux: ljudet ska alltid komma tillbaka
 
-Testerna körs i de virtuella maskinerna med `AUDIOCURVE_HW_TESTS=1 cargo test --test linux_route -- --test-threads=1`.
+De virtuella Linuxmaskinerna finns inte längre. Testerna kördes i stället i en Podman-container (Debian 13, PipeWire 1.4.2, WirePlumber 0.5.8) med kärnans tysta ljudkort `snd-dummy`: `AUDIOCURVE_HW_TESTS=1 cargo test --test linux_route -- --test-threads=1`. Containern saknar skrivbord och riktiga ljudenheter.
 
 ### 3.1 Lämna tillbaka standardutgången vid varje misslyckad anslutning (fynd 13 och 14)
 
@@ -169,11 +170,13 @@ Testerna körs i de virtuella maskinerna med `AUDIOCURVE_HW_TESTS=1 cargo test -
 
 **Gränssnitt:** `fn fail_connect(&mut self, route_id: Uuid)` i `SinkOwner`. `Cmd::FailNextConnects(u32)`, `#[doc(hidden)]`, används bara av tester.
 
-- [ ] **Test** `two_failed_connects_give_the_default_back`: ta över standardutgången och låt två anslutningar misslyckas. Inom 1 s ska användarens egen standardutgång vara vald och journalen vara tömd.
-- [ ] **Test** `a_successful_retry_keeps_our_sink`: ett misslyckande följt av en lyckad anslutning. AudioCurve ska fortfarande vara standard efter 1 s.
-- [ ] **Ändring:** `fail_connect` nollställer `out`, `out_target` och `playing_to`, sätter `release_at = now + RELEASE_GRACE` om sinken finns och skickar `RenderFailed`. Använd den när `create_out` misslyckas och när `handoff.push` misslyckas. I det senare fallet skapas ingen utström.
+- [x] **Test** `two_failed_connects_give_the_default_back`: ta över standardutgången och låt två anslutningar misslyckas. Inom 1 s ska användarens egen standardutgång vara vald och journalen vara tömd.
+- [x] **Test** `a_successful_retry_keeps_our_sink`: ett misslyckande följt av en lyckad anslutning. AudioCurve ska fortfarande vara standard efter 1 s.
+- [x] **Ändring:** `fail_connect` nollställer `out`, `out_target` och `playing_to`, sätter `release_at = now + RELEASE_GRACE` om sinken finns och skickar `RenderFailed`. Använd den när `create_out` misslyckas och när `handoff.push` misslyckas. I det senare fallet skapas ingen utström.
 
 **Avgränsning:** rapporten vill också upptäcka uteblivna anrop på en aktiv länk. Det ingår inte. PipeWire slutar legitimt anropa när en nod vilar, så en sådan kontroll riskerar onödiga ombyggnader. Ta upp det igen om felet observeras.
+
+**Status: implementerat.** Avvikelser: `fail_connect` tar även utgångens `uid` och behåller den i `playing_to` tills standardutgången lämnas tillbaka. Annars ser det ut som att utgången försvunnit, och profilen laddas om. `release_at` sätts också när sinken saknas. När `handoff.push` misslyckas tas sinken bort, så att nästa försök får en ny; annars hade även det misslyckats. Tillkommit: `a_sink_that_stopped_reading_is_replaced`.
 
 ### 3.2 Behåll volymkopian medan PipeWire är nere (fynd 12)
 
@@ -181,9 +184,11 @@ Testerna körs i de virtuella maskinerna med `AUDIOCURVE_HW_TESTS=1 cargo test -
 
 **Gränssnitt:** `Volume::is_ready(&self) -> bool`, standardvärde `true`. `FakeControl::set_volume_ready(bool)`.
 
-- [ ] **Test** `an_outage_does_not_use_up_restore_attempts`: avsluta testet med `set_volume_ready(false)` och gå fram 16 s. Kopian ska finnas kvar med `failed_attempts == 0`. Efter `set_volume_ready(true)` ska `restore:airpods` komma inom 2 s.
-- [ ] **Test i VM** `volume_survives_a_15_second_outage`: stoppa PipeWire i 15 s på en virtuell utgång. Originalvolymen ska vara tillbaka efteråt.
-- [ ] **Ändring:** `restore_pending_volumes` och `HearingSession::restore_volume` lämnar kopian orörd när `is_ready` är `false`. På Linux är den `false` från att anslutningen bryts tills den nya sessionens graf är läst.
+- [x] **Test** `an_outage_does_not_use_up_restore_attempts`: avsluta testet med `set_volume_ready(false)` och gå fram 16 s. Kopian ska finnas kvar med `failed_attempts == 0`. Efter `set_volume_ready(true)` ska `restore:airpods` komma inom 2 s.
+- [x] **Test mot PipeWire** `volume_survives_a_15_second_outage`: stoppa PipeWire i 15 s. Originalvolymen ska vara tillbaka efteråt.
+- [x] **Ändring:** `restore_pending_volumes` och `HearingSession::restore_volume` lämnar kopian orörd när `is_ready` är `false`. På Linux är den `false` från att anslutningen bryts tills den nya sessionens graf är läst.
+
+**Status: implementerat.** Kontrollen ligger i `restore_pending`, som båda använder. `volume_survives_a_15_second_outage` kontrollerar också att volymen står kvar 3 s efter återställningen.
 
 ---
 
@@ -382,7 +387,7 @@ Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester �
 ## Kontroll före släpp
 
 - [ ] `make test` på macOS och `cargo test` på Linux.
-- [ ] `AUDIOCURVE_HW_TESTS=1` på macOS med AirPods, och i Ubuntu- och Fedora-maskinerna.
+- [ ] `AUDIOCURVE_HW_TESTS=1` på macOS med AirPods, och på Linux (container eller maskin, se etapp 3).
 - [ ] Lyssna på AirPods: utgångsbyte åt båda håll, start av hörseltestet medan musik nyss pausats, tystning mitt i en ton.
 - [ ] AU:n i en extern värd: spara, stäng och öppna en session, och kör automation av Output level.
 - [ ] Skriv **Status: implementerat** med avvikelser under varje uppgift, som i planen från den 28 november.

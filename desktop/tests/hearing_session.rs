@@ -584,6 +584,40 @@ fn snapshot_left_by_a_failed_restore_is_retried_every_2_s() {
     assert!(s.pending_volumes().is_empty());
 }
 
+/// Ticks deadline by deadline for `secs`.
+fn run_for(m: &mut AppModel, t: &mut Instant, secs: u64) {
+    let end = *t + Duration::from_secs(secs);
+    while let Some(d) = m.next_deadline().filter(|d| *d <= end) {
+        *t = d.max(*t);
+        m.tick(*t);
+    }
+    *t = end;
+}
+
+/// PipeWire goes away while the volume is raised, and the test ends meanwhile.
+#[test]
+fn an_outage_does_not_use_up_restore_attempts() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    m.hearing_start(t);
+    c.set_volume_ready(false);
+    m.hearing_cancel(t);
+    run_for(&mut m, &mut t, 16);
+    let pending = s.pending_volumes();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].scalars.get(&0), Some(&0.5));
+    assert_eq!(pending[0].failed_attempts, 0);
+    assert_eq!(c.volume_log(), ["max:airpods"], "nothing to write to");
+
+    c.set_volume_ready(true);
+    run_for(&mut m, &mut t, 2);
+    assert_eq!(c.volume_log(), ["max:airpods", "restore:airpods"]);
+    assert_eq!(c.volume(), [(0, Some(0.5))]);
+    assert!(s.pending_volumes().is_empty());
+}
+
 #[test]
 fn a_pending_snapshot_is_adopted_not_replaced_when_raising_again() {
     let (_d, s) = store();

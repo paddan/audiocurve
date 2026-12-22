@@ -12,7 +12,7 @@ use audiocurve_app::engine::Engine;
 use audiocurve_app::platform::events::EventQueue;
 use audiocurve_app::platform::linux::audio::{LinuxAudio, OUR_SINK};
 use audiocurve_app::platform::linux::journal::{Journal, NO_DEFAULT};
-use audiocurve_app::platform::linux::pw::{Graph, Pw};
+use audiocurve_app::platform::linux::pw::{Cmd, Graph, Pw};
 use audiocurve_app::platform::{Audio, PlatformEvent};
 
 fn hw() -> bool {
@@ -67,7 +67,7 @@ struct Setup {
     pw: Arc<Pw>,
     events: EventQueue,
     journal: Journal,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     /// The device sink the desktop plays to at the start.
     device: String,
     /// The user's configured default at the start, if they ever chose one.
@@ -117,7 +117,7 @@ fn setup() -> Setup {
         pw,
         events,
         journal,
-        _dir: dir,
+        dir,
         _restore: Restore(chosen.clone()),
         device,
         chosen,
@@ -480,6 +480,125 @@ fn with_no_chosen_default_releasing_leaves_none_chosen() {
     });
     wait_for("the desktop's default on the device", 2.0, || {
         s.pw.graph().default_sink.as_deref() == Some(s.device.as_str())
+    });
+}
+
+/// Waits for `RenderFailed` from `id`.
+fn wait_for_failure(s: &Setup, id: uuid::Uuid) {
+    wait_for("RenderFailed", 2.0, || {
+        s.events
+            .drain()
+            .iter()
+            .any(|e| matches!(e, PlatformEvent::RenderFailed { route_id } if *route_id == id))
+    });
+}
+
+#[test]
+fn two_failed_connects_give_the_default_back() {
+    if !hw() {
+        return;
+    }
+    let s = setup();
+    let uid = current_uid(&s);
+    let mut builder = s.audio.route_builder(engine());
+    s.pw.send(Cmd::FailNextConnects(2));
+    // What the route controller does: tear down, build once more, then give up.
+    for _ in 0..2 {
+        let route = builder.build(&uid).expect("route");
+        wait_for_failure(&s, route.id());
+        route.tear_down();
+    }
+    wait_for("the user's own default back", 1.0, || {
+        configured(&s.pw) == s.chosen
+    });
+    assert_eq!(s.journal.read(), None);
+    wait_for("the desktop's default on the device", 2.0, || {
+        s.pw.graph().default_sink.as_deref() == Some(s.device.as_str())
+    });
+    assert_eq!(current_uid(&s), uid);
+}
+
+#[test]
+fn a_successful_retry_keeps_our_sink() {
+    if !hw() {
+        return;
+    }
+    let s = setup();
+    let uid = current_uid(&s);
+    let mut builder = s.audio.route_builder(engine());
+    s.pw.send(Cmd::FailNextConnects(1));
+    let route = builder.build(&uid).expect("route");
+    wait_for_failure(&s, route.id());
+    // The output is still the one to build for.
+    assert_eq!(current_uid(&s), uid);
+    route.tear_down();
+    let _route = builder.build(&uid).expect("route");
+    wait_for("audiocurve as the default", 2.0, || {
+        configured(&s.pw).as_deref() == Some(OUR_SINK)
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(configured(&s.pw).as_deref(), Some(OUR_SINK));
+    assert_eq!(s.audio.out_target().as_deref(), Some(s.device.as_str()));
+}
+
+fn wav(path: &std::path::Path, secs: f64) {
+    let rate = 48_000u32;
+    let frames = (secs * rate as f64) as u32;
+    let mut b = Vec::new();
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + frames * 4).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&[16, 0, 0, 0, 1, 0, 2, 0]);
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * 4).to_le_bytes());
+    b.extend_from_slice(&[4, 0, 16, 0]);
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(frames * 4).to_le_bytes());
+    for i in 0..frames {
+        let v = ((i as f64 * 440.0 * std::f64::consts::TAU / rate as f64).sin() * 8000.0) as i16;
+        b.extend_from_slice(&v.to_le_bytes());
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+/// While nothing plays, the sink does not run and reads no new routes: its queue fills up. A
+/// route it cannot take fails, and the next one works.
+#[test]
+fn a_sink_that_stopped_reading_is_replaced() {
+    if !hw() {
+        return;
+    }
+    let s = setup();
+    let uid = current_uid(&s);
+    let mut builder = s.audio.route_builder(engine());
+    let mut failed = false;
+    for _ in 0..80 {
+        let route = builder.build(&uid).expect("route");
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.pw.send(Cmd::Flush(tx));
+        rx.recv_timeout(Duration::from_secs(2)).expect("a flush");
+        let id = route.id();
+        failed = s
+            .events
+            .drain()
+            .iter()
+            .any(|e| matches!(e, PlatformEvent::RenderFailed { route_id } if *route_id == id));
+        route.tear_down();
+        if failed {
+            break;
+        }
+    }
+    assert!(failed, "80 routes were taken without a sound playing");
+    let _route = builder.build(&uid).expect("route");
+    wait_for("audiocurve as the desktop's default", 3.0, || {
+        s.pw.graph().default_sink.as_deref() == Some(OUR_SINK)
+    });
+    let file = s.dir.path().join("tone.wav");
+    wav(&file, 6.0);
+    let _play = Kill(Command::new("pw-play").arg(&file).spawn().expect("pw-play"));
+    wait_for("sound through the route", 5.0, || {
+        s.events.drain().contains(&PlatformEvent::CaptureWorks)
     });
 }
 

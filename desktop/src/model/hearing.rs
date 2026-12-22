@@ -637,12 +637,9 @@ impl HearingSession {
     /// Gives the volume back. What could not be restored stays pending and is retried
     /// (`AppModel::restore_pending_volumes`) until it is done or given up.
     fn restore_volume(&mut self, env: &mut Env) {
-        let Some(s) = self.snapshot.take() else {
-            return;
-        };
-        let outcomes = env.volume.restore(&s);
-        env.store
-            .update_pending_volume(&s.device_uid, s.remaining(&outcomes));
+        if let Some(s) = self.snapshot.take() {
+            restore_pending(env.volume, env.store, &s);
+        }
     }
 
     pub(crate) fn refresh_checks(&mut self, env: &mut Env) {
@@ -658,6 +655,16 @@ impl HearingSession {
         self.volume_settable = env.volume.is_settable(&uid);
         self.low_sample_rate = env.tone.sample_rate(&uid) < MIN_SAMPLE_RATE;
     }
+}
+
+/// Writes a pending snapshot back and keeps what is left of it. While the sound server is away
+/// the snapshot waits untouched: a try that cannot succeed must not count as one.
+pub(crate) fn restore_pending(volume: &mut dyn Volume, store: &ProfileStore, s: &VolumeSnapshot) {
+    if !volume.is_ready() {
+        return;
+    }
+    let outcomes = volume.restore(s);
+    store.update_pending_volume(&s.device_uid, s.remaining(&outcomes));
 }
 
 /// A xorshift source in [0, 1) seeded from the clock, for the test's gaps and catch trials.

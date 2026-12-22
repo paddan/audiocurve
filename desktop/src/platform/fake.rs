@@ -112,6 +112,7 @@ struct FakeState {
     fail_set_max: bool,
     fail_tone_starts: usize,
     volume_settable: bool,
+    volume_ready: bool,
     /// Every output's settable volume elements; None is a volume that cannot be read.
     volume: BTreeMap<u32, Option<f32>>,
     sample_rate: f64,
@@ -203,6 +204,11 @@ impl FakeControl {
     /// An output whose volume cannot be set: `is_settable` is false and there is no snapshot.
     pub fn set_volume_settable(&self, on: bool) {
         self.0.borrow_mut().volume_settable = on;
+    }
+
+    /// The sound server is there (default) or away: then every restore fails.
+    pub fn set_volume_ready(&self, on: bool) {
+        self.0.borrow_mut().volume_ready = on;
     }
 
     /// The settable volume elements of every output (default: element 0 at 0.5); None is a
@@ -332,6 +338,7 @@ pub fn fake() -> (Platform, FakeControl) {
         fail_set_max: false,
         fail_tone_starts: 0,
         volume_settable: true,
+        volume_ready: true,
         volume: BTreeMap::from([(0, Some(0.5))]),
         sample_rate: SAMPLE_RATE,
         event_log: Vec::new(),
@@ -496,7 +503,9 @@ impl Volume for FakeVolume {
     fn restore(&mut self, s: &VolumeSnapshot) -> BTreeMap<u32, ElementRestore> {
         let mut state = self.0.0.borrow_mut();
         state.log_volume(format!("restore:{}", s.device_uid));
-        let outcome = if state.fail_restores > 0 {
+        let outcome = if !state.volume_ready {
+            ElementRestore::Failed
+        } else if state.fail_restores > 0 {
             state.fail_restores -= 1;
             ElementRestore::Failed
         } else {
@@ -514,6 +523,10 @@ impl Volume for FakeVolume {
 
     fn is_settable(&self, _uid: &str) -> bool {
         self.0.0.borrow().volume_settable
+    }
+
+    fn is_ready(&self) -> bool {
+        self.0.0.borrow().volume_ready
     }
 }
 

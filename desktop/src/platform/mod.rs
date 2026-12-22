@@ -56,6 +56,10 @@ pub trait Volume {
     fn restore(&mut self, s: &VolumeSnapshot) -> BTreeMap<u32, ElementRestore>;
     fn is_muted(&self, uid: &str) -> bool;
     fn is_settable(&self, uid: &str) -> bool;
+    /// False while the sound server is away: no write can arrive, so none should be tried.
+    fn is_ready(&self) -> bool {
+        true
+    }
 }
 
 /// The real one renders core's `ToneSynth`.

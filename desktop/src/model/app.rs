@@ -26,7 +26,7 @@ use crate::i18n::{self, tr};
 use crate::lifecycle;
 use crate::model::auto_level::{AutoLevel, AutoLevelUi};
 use crate::model::editor::Editor;
-use crate::model::hearing::{Env, HearingSession, PauseReason, clock_random};
+use crate::model::hearing::{Env, HearingSession, PauseReason, clock_random, restore_pending};
 use crate::model::levels::Levels;
 use crate::model::menu::{MenuAction, MenuItem, build_menu, tray_icon_for};
 use crate::model::settings::{AppMode, Settings};
@@ -465,9 +465,7 @@ impl AppModel {
             if !present || except == Some(s.device_uid.as_str()) {
                 continue;
             }
-            let outcomes = self.platform.volume.restore(&s);
-            self.store
-                .update_pending_volume(&s.device_uid, s.remaining(&outcomes));
+            restore_pending(&mut *self.platform.volume, &self.store, &s);
         }
     }
 
