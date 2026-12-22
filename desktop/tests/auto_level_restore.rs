@@ -97,7 +97,7 @@ fn auto_level_with_silence_is_too_quiet() {
 #[test]
 fn pending_volume_is_restored_at_start_and_cleared() {
     let (_d, s) = store();
-    s.save_pending_volume(snapshot("airpods"));
+    s.save_pending_volume(snapshot("airpods")).unwrap();
     let (m, c, _t) = start(&s);
     assert_eq!(c.volume_log(), vec!["restore:airpods".to_string()]);
     assert!(s.pending_volumes().is_empty());
@@ -107,7 +107,7 @@ fn pending_volume_is_restored_at_start_and_cleared() {
 #[test]
 fn pending_volume_of_absent_device_waits_until_it_returns() {
     let (_d, s) = store();
-    s.save_pending_volume(snapshot("usb"));
+    s.save_pending_volume(snapshot("usb")).unwrap();
     let (mut m, c, mut t) = start(&s);
     assert!(c.volume_log().is_empty());
     assert_eq!(s.pending_volumes().len(), 1);

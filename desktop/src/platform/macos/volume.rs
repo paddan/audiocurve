@@ -125,19 +125,17 @@ impl Volume for MacVolume {
         })
     }
 
-    /// Raises every element of the snapshot to 1.0 and reads them back; an element whose volume
-    /// could not be read (so could not be restored) is never raised. False if the device is
+    /// Raises every element of the snapshot to 1.0 and reads them back. False if the device is
     /// missing or any element reads back below the threshold.
-    fn set_max(&mut self, uid: &str) -> bool {
+    fn set_max(&mut self, s: &VolumeSnapshot) -> bool {
+        let uid = &s.device_uid;
         let Some(id) = hal::device_by_uid(uid) else {
             return false;
         };
-        // Only elements that can be read back, hence restored, are raised.
-        let elements: Vec<u32> = settable_elements(id)
-            .into_iter()
-            .filter(|&e| scalar(id, e).is_some())
-            .collect();
-        if elements.is_empty() {
+        let elements = settable_elements(id);
+        // An element whose volume could not be read is not in the snapshot.
+        if elements.is_empty() || !s.has_exactly(elements.iter().copied()) {
+            eprintln!("AudioCurve: the volume of {uid} is not saved in full, so it is not raised");
             return false;
         }
         let mut ok = true;

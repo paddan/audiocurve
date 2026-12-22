@@ -119,6 +119,14 @@ impl RouteController {
         self.schedule_apply(now);
     }
 
+    /// Runs a scheduled apply now instead of when it is due. Nothing without one.
+    pub fn apply_now(&mut self, now: Instant) -> RouteEvents {
+        if self.apply_at.take().is_some() {
+            self.apply(now);
+        }
+        self.take_events()
+    }
+
     /// When `tick` next has work to do.
     pub fn next_deadline(&self) -> Option<Instant> {
         match (self.apply_at, self.retry.as_ref().map(|r| r.at)) {

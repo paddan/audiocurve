@@ -4,10 +4,12 @@ use std::time::{Duration, Instant, SystemTime};
 use audiocurve_app::i18n::{self, Lang, formatted_date, formatted_date_time};
 use audiocurve_app::model::app::{AppModel, Launch};
 use audiocurve_app::model::hearing::Phase;
+use audiocurve_app::platform::PlatformEvent;
 use audiocurve_app::platform::fake::{FakeControl, fake};
 use audiocurve_app::ui::{hearing_test, settings, theme};
 use audiocurve_core::hearing_test::TestCalibration;
 use audiocurve_core::heartbeat::InstanceHeartbeat;
+use audiocurve_core::outputs::OutputDevice;
 use audiocurve_core::store::ProfileStore;
 use chrono::TimeZone;
 use egui::Vec2;
@@ -185,6 +187,53 @@ fn each_hearing_phase_renders() {
     h.get_by_label("The profile could not be saved.");
     h.get_by_label("Retry");
     h.render().expect("save failed");
+}
+
+fn speakers() -> OutputDevice {
+    OutputDevice {
+        uid: "speakers".into(),
+        name: "Mac Studio Speakers".into(),
+    }
+}
+
+#[test]
+fn the_intro_names_the_current_output_after_a_switch() {
+    let (mut f, mut m) = model(Lang::En);
+    open(&mut m, f.t);
+    m.hearing_start(f.t);
+    until_tone(&mut m, &mut f);
+    let mut h = harness(m);
+    h.get_by_label("Output: AirPods Pro");
+
+    f.control.set_outputs(vec![speakers()], Some("speakers"));
+    f.control.emit(PlatformEvent::OutputsChanged);
+    h.state_mut().tick(f.t);
+    h.run();
+    h.get_by_label("Before you start");
+    h.get_by_label("Output: Mac Studio Speakers");
+
+    f.control.set_outputs(vec![], None);
+    f.control.emit(PlatformEvent::OutputsChanged);
+    h.state_mut().tick(f.t);
+    h.run();
+    assert!(h.query_by_label_contains("Output: ").is_none());
+    assert!(!h.state_mut().hearing().unwrap().can_start());
+}
+
+/// The output changed, and Start is clicked before the app has heard of it.
+#[test]
+fn start_on_another_output_than_shown_does_nothing() {
+    let (f, mut m) = model(Lang::En);
+    open(&mut m, f.t);
+    let mut h = harness(m);
+    h.get_by_label("Output: AirPods Pro");
+    f.control.set_outputs(vec![speakers()], Some("speakers"));
+    h.get_by_label("Start test").click();
+    h.run();
+    assert_eq!(phase(h.state_mut()), Phase::Intro);
+    assert!(f.control.volume_log().is_empty());
+    assert!(f.control.tone_log().is_empty());
+    h.get_by_label("Output: Mac Studio Speakers");
 }
 
 #[test]

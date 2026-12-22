@@ -35,7 +35,7 @@ fn snapshot_set_max_and_restore_round_trip() {
     let _guard = Guard(snap.clone());
     let mut vol = MacVolume;
 
-    assert!(vol.set_max(&uid));
+    assert!(vol.set_max(&snap));
     let raised = vol.snapshot(&uid).expect("snapshot while raised");
     for (e, v) in &raised.scalars {
         assert!(*v >= 0.99, "element {e} at {v}");

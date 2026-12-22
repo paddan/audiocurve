@@ -50,7 +50,9 @@ pub trait Audio {
 
 pub trait Volume {
     fn snapshot(&self, uid: &str) -> Option<VolumeSnapshot>;
-    fn set_max(&mut self, uid: &str) -> bool;
+    /// Raises exactly the elements saved in `s` to max. False, with nothing raised, when the
+    /// device's settable elements are others; false too when a volume did not reach max.
+    fn set_max(&mut self, s: &VolumeSnapshot) -> bool;
     fn restore(&mut self, s: &VolumeSnapshot) -> BTreeMap<u32, ElementRestore>;
     fn is_muted(&self, uid: &str) -> bool;
     fn is_settable(&self, uid: &str) -> bool;

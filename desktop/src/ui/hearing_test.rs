@@ -29,7 +29,9 @@ const PULSE_PERIOD_S: f64 = 1.2;
 /// What the screens show of the session, read once per frame.
 struct View {
     phase: Phase,
-    /// The output the test runs on, else the current output.
+    /// The current output's UID: the one Start is for.
+    output_uid: Option<String>,
+    /// The current output on the intro, else the output of the test.
     output_name: Option<String>,
     /// The output the test ran on.
     device_name: String,
@@ -48,13 +50,19 @@ struct View {
 
 impl View {
     fn read(m: &mut AppModel) -> Option<View> {
-        let current = m.current_output.as_ref().map(|d| d.name.clone());
+        let current = m.current_output.clone();
         let blocking_host = m.hearing_blocking_host_name();
         let h = m.hearing()?;
         let device_name = h.device().map(|d| d.name.clone());
+        let phase = h.phase().clone();
+        let (output_uid, current_name) = current.map(|d| (d.uid, d.name)).unzip();
         Some(View {
-            phase: h.phase().clone(),
-            output_name: device_name.clone().or(current),
+            output_uid,
+            output_name: match phase {
+                Phase::Intro => current_name,
+                _ => device_name.clone(),
+            },
+            phase,
             device_name: device_name.unwrap_or_default(),
             stop_reason: h.stop_reason(),
             remind_volume_down: h.remind_volume_down(),
@@ -191,8 +199,10 @@ fn intro(ui: &mut Ui, m: &mut AppModel, v: &View, now: Instant) {
         let cancel = ui.button(tr("Cancel")).clicked();
         if cancel {
             m.hearing_cancel(now);
-        } else if start || (v.can_start && default_action(ui)) {
-            m.hearing_start(now);
+        } else if (start || (v.can_start && default_action(ui)))
+            && let Some(uid) = &v.output_uid
+        {
+            m.hearing_start_on(uid, now);
         }
     });
 }

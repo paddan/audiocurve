@@ -90,6 +90,7 @@ struct Running {
 }
 
 type SetMaxHook = Box<dyn FnMut(&str)>;
+type TearDownHook = Box<dyn FnMut()>;
 
 struct FakeState {
     outputs: Vec<OutputDevice>,
@@ -107,11 +108,14 @@ struct FakeState {
     tone_playing: bool,
     fail_restores: usize,
     on_set_max: Option<SetMaxHook>,
+    on_tear_down: Option<TearDownHook>,
     fail_set_max: bool,
     fail_tone_starts: usize,
     volume_settable: bool,
+    /// Every output's settable volume elements; None is a volume that cannot be read.
+    volume: BTreeMap<u32, Option<f32>>,
     sample_rate: f64,
-    /// Tone and volume calls in the order they happened.
+    /// Route, tone and volume calls in the order they happened.
     event_log: Vec<String>,
     menu: Vec<MenuItem>,
     tray_visible: bool,
@@ -123,6 +127,11 @@ struct FakeState {
 }
 
 impl FakeState {
+    fn log_route(&mut self, e: String) {
+        self.event_log.push(format!("route:{e}"));
+        self.route_log.push(e);
+    }
+
     fn log_tone(&mut self, e: String) {
         self.event_log.push(format!("tone:{e}"));
         self.tone_log.push(e);
@@ -176,6 +185,11 @@ impl FakeControl {
         self.0.borrow_mut().on_set_max = Some(Box::new(f));
     }
 
+    /// Calls `f` every time a route was torn down.
+    pub fn on_tear_down(&self, f: impl FnMut() + 'static) {
+        self.0.borrow_mut().on_tear_down = Some(Box::new(f));
+    }
+
     /// Makes `set_max` fail (still logged as `max:<uid>`) while on.
     pub fn fail_set_max(&self, on: bool) {
         self.0.borrow_mut().fail_set_max = on;
@@ -191,6 +205,18 @@ impl FakeControl {
         self.0.borrow_mut().volume_settable = on;
     }
 
+    /// The settable volume elements of every output (default: element 0 at 0.5); None is a
+    /// volume that cannot be read.
+    pub fn set_volume(&self, elements: &[(u32, Option<f32>)]) {
+        self.0.borrow_mut().volume = elements.iter().copied().collect();
+    }
+
+    /// The elements of `set_volume` as they are now.
+    pub fn volume(&self) -> Vec<(u32, Option<f32>)> {
+        let s = self.0.borrow();
+        s.volume.iter().map(|(&e, &v)| (e, v)).collect()
+    }
+
     /// The sample rate the test tone reports for every output.
     pub fn set_sample_rate(&self, hz: f64) {
         self.0.borrow_mut().sample_rate = hz;
@@ -202,8 +228,8 @@ impl FakeControl {
         self.0.borrow_mut().tone_playing = false;
     }
 
-    /// Tone and volume calls in order, as `tone:<entry>` and `volume:<entry>` with the entries of
-    /// `tone_log` and `volume_log`.
+    /// Route, tone and volume calls in order, as `route:<entry>`, `tone:<entry>` and
+    /// `volume:<entry>` with the entries of `route_log`, `tone_log` and `volume_log`.
     pub fn event_log(&self) -> Vec<String> {
         self.0.borrow().event_log.clone()
     }
@@ -302,9 +328,11 @@ pub fn fake() -> (Platform, FakeControl) {
         tone_playing: false,
         fail_restores: 0,
         on_set_max: None,
+        on_tear_down: None,
         fail_set_max: false,
         fail_tone_starts: 0,
         volume_settable: true,
+        volume: BTreeMap::from([(0, Some(0.5))]),
         sample_rate: SAMPLE_RATE,
         event_log: Vec::new(),
         menu: Vec::new(),
@@ -369,7 +397,7 @@ impl RouteBuilder for FakeBuilder {
         let engine = self.engine.borrow().clone();
         let source: Source = Arc::new(Mutex::new(Noise::new()));
         let id = Uuid::new_v4();
-        s.route_log.push(format!("build:{device_uid}"));
+        s.log_route(format!("build:{device_uid}"));
         s.running = Some(Running {
             id,
             engine: engine.clone(),
@@ -415,9 +443,16 @@ impl BuiltRoute for FakeRoute {
             let _ = t.join();
         }
         let mut s = self.control.0.borrow_mut();
-        s.route_log.push(format!("teardown:{}", self.uid));
+        s.log_route(format!("teardown:{}", self.uid));
         if s.running.as_ref().is_some_and(|r| r.id == self.id) {
             s.running = None;
+        }
+        // The hook runs without the state borrowed, so it may steer the fake.
+        let hook = s.on_tear_down.take();
+        drop(s);
+        if let Some(mut f) = hook {
+            f();
+            self.control.0.borrow_mut().on_tear_down = Some(f);
         }
     }
 }
@@ -426,17 +461,21 @@ struct FakeVolume(FakeControl);
 
 impl Volume for FakeVolume {
     fn snapshot(&self, uid: &str) -> Option<VolumeSnapshot> {
-        if !self.0.0.borrow().volume_settable {
-            return None;
-        }
-        Some(VolumeSnapshot {
+        let s = self.0.0.borrow();
+        let scalars: BTreeMap<u32, f32> = s
+            .volume
+            .iter()
+            .filter_map(|(&e, v)| v.map(|v| (e, v)))
+            .collect();
+        (s.volume_settable && !scalars.is_empty()).then(|| VolumeSnapshot {
             device_uid: uid.into(),
-            scalars: BTreeMap::from([(0, 0.5)]),
+            scalars,
             failed_attempts: 0,
         })
     }
 
-    fn set_max(&mut self, uid: &str) -> bool {
+    fn set_max(&mut self, snapshot: &VolumeSnapshot) -> bool {
+        let uid = snapshot.device_uid.as_str();
         // The hook runs without the state borrowed, so it may read the fake.
         let hook = self.0.0.borrow_mut().on_set_max.take();
         if let Some(mut f) = hook {
@@ -445,7 +484,13 @@ impl Volume for FakeVolume {
         }
         let mut s = self.0.0.borrow_mut();
         s.log_volume(format!("max:{uid}"));
-        !s.fail_set_max
+        if s.fail_set_max || !snapshot.has_exactly(s.volume.keys().copied()) {
+            return false;
+        }
+        for v in s.volume.values_mut().flatten() {
+            *v = 1.0;
+        }
+        true
     }
 
     fn restore(&mut self, s: &VolumeSnapshot) -> BTreeMap<u32, ElementRestore> {
@@ -455,6 +500,9 @@ impl Volume for FakeVolume {
             state.fail_restores -= 1;
             ElementRestore::Failed
         } else {
+            state
+                .volume
+                .extend(s.scalars.iter().map(|(&e, &v)| (e, Some(v))));
             ElementRestore::Restored
         };
         s.scalars.keys().map(|k| (*k, outcome)).collect()

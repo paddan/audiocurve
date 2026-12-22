@@ -358,6 +358,77 @@ fn others_playing_pauses_and_resume_rechecks() {
     );
 }
 
+/// Nobody answers. The output is muted `mute_ms` after the first tone started: the test is paused
+/// `paused_ms` after it, and plays the same tone again once unmuted and resumed. The checks come
+/// 200, 1200 and 2200 ms after the tone started; the tone ends at 1000 and the window at 2500.
+fn mute_after_the_first_tone(mute_ms: u64, paused_ms: u64) {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    t += Duration::from_millis(300);
+    m.hearing_start(t);
+    let run = |m: &mut AppModel, t: &mut Instant, end: Instant| {
+        while let Some(d) = m.next_deadline().filter(|d| *d <= end) {
+            *t = d.max(*t);
+            m.tick(*t);
+        }
+        *t = end;
+    };
+    while played_tones(&c) == 0 {
+        t = m.next_deadline().unwrap().max(t);
+        m.tick(t);
+    }
+    let first = c.tone_log().last().unwrap().clone();
+    let tone = t;
+    run(&mut m, &mut t, tone + Duration::from_millis(mute_ms));
+    c.set_muted("airpods", true);
+    run(&mut m, &mut t, tone + Duration::from_millis(paused_ms));
+    assert_eq!(phase(&mut m), Phase::Paused(PauseReason::Muted));
+    assert_stopped_then_restored(&c);
+    assert_eq!(played_tones(&c), 1);
+    assert!(!m.hearing().unwrap().can_resume());
+    m.hearing_resume(t);
+    assert_eq!(phase(&mut m), Phase::Paused(PauseReason::Muted));
+
+    c.set_muted("airpods", false);
+    m.hearing_resume(t);
+    assert!(matches!(phase(&mut m), Phase::Running(_)));
+    while played_tones(&c) == 1 {
+        t = m.next_deadline().unwrap().max(t);
+        m.tick(t);
+    }
+    assert_eq!(c.tone_log().last(), Some(&first), "the same tone again");
+}
+
+#[test]
+fn muting_during_a_tone_pauses_and_repeats_it() {
+    mute_after_the_first_tone(100, 200);
+    mute_after_the_first_tone(300, 1000);
+}
+
+#[test]
+fn muting_during_the_response_window_is_not_a_missed_tone() {
+    mute_after_the_first_tone(1100, 1200);
+    // Between the last check and the end of the window.
+    mute_after_the_first_tone(2300, 2500);
+}
+
+/// Muted between two checks, just before the gap ends.
+#[test]
+fn no_tone_is_played_to_a_muted_output() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    m.hearing_start(t);
+    m.tick(t + Duration::from_millis(2400));
+    c.set_muted("airpods", true);
+    m.tick(t + Duration::from_millis(2500));
+    assert_eq!(phase(&mut m), Phase::Paused(PauseReason::Muted));
+    assert_eq!(played_tones(&c), 0);
+}
+
 #[test]
 fn output_change_stops_the_test_and_restores_volume() {
     let (_d, s) = store();
@@ -675,7 +746,7 @@ fn volume_not_set_restores_and_stops() {
     assert_eq!(played_tones(&c), 0);
     assert!(s.pending_volumes().is_empty());
     assert!(!m.testing);
-    // `testing` went on and off within the call, so the coalesced route never paused.
+    // The route was torn down for the start, and comes back.
     settle(&mut m, &mut t);
     assert_eq!(
         m.route_state(),
@@ -687,6 +758,227 @@ fn volume_not_set_restores_and_stops() {
         c.route_log().last().map(String::as_str),
         Some("build:airpods")
     );
+}
+
+#[test]
+fn the_route_is_torn_down_before_the_volume_is_raised() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    m.hearing_start(t);
+    assert_eq!(
+        c.event_log(),
+        [
+            "route:build:airpods",
+            "route:teardown:airpods",
+            "tone:start:airpods",
+            "volume:max:airpods"
+        ]
+    );
+}
+
+/// The start was refused after the route was torn down: nothing raised, and the route is back.
+fn assert_refused_and_running(m: &mut AppModel, c: &FakeControl, t: &mut Instant, uid: &str) {
+    assert_eq!(phase(m), Phase::Intro);
+    assert!(c.volume_log().is_empty(), "{:?}", c.volume_log());
+    assert!(c.tone_log().is_empty(), "{:?}", c.tone_log());
+    assert!(!m.testing);
+    settle(m, t);
+    let uid = uid.to_owned();
+    assert_eq!(m.route_state(), &RouteTarget::Running { device_uid: uid });
+}
+
+#[test]
+fn sound_that_starts_during_the_teardown_stops_the_start() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    let other = c.clone();
+    c.on_tear_down(move || other.set_others_playing(true));
+    m.hearing_start(t);
+    assert!(m.hearing().unwrap().others_playing());
+    assert_refused_and_running(&mut m, &c, &mut t, "airpods");
+}
+
+#[test]
+fn an_output_switch_during_the_teardown_stops_the_start() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    let other = c.clone();
+    c.on_tear_down(move || {
+        let speakers = OutputDevice {
+            uid: "speakers".into(),
+            name: "Mac Studio Speakers".into(),
+        };
+        other.set_outputs(vec![speakers], Some("speakers"));
+    });
+    m.hearing_start(t);
+    assert_refused_and_running(&mut m, &c, &mut t, "speakers");
+}
+
+fn write_peer(s: &ProfileStore, age: Duration) {
+    s.write_heartbeat(&InstanceHeartbeat {
+        pid: u32::MAX - 1,
+        host_bundle_id: "com.example.mixer".into(),
+        active: true,
+        time: SystemTime::now() - age,
+    });
+}
+
+#[test]
+fn a_peer_that_just_appeared_blocks_the_start() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    write_peer(&s, Duration::ZERO);
+    m.hearing_start(t);
+    assert_eq!(
+        m.hearing().unwrap().blocking_host(),
+        Some("com.example.mixer")
+    );
+    assert_refused_and_running(&mut m, &c, &mut t, "airpods");
+    assert_eq!(c.route_log(), ["build:airpods"], "the route was left alone");
+}
+
+#[test]
+fn a_peer_that_just_appeared_stops_the_test_on_resume() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    m.hearing_start(t);
+    m.hearing_pause(t);
+    write_peer(&s, Duration::ZERO);
+    m.hearing_resume(t);
+    let h = m.hearing().unwrap();
+    assert_eq!(*h.phase(), Phase::Intro);
+    assert_eq!(h.stop_reason(), Some(StopReason::OtherHost));
+    assert_eq!(c.volume_log(), ["max:airpods", "restore:airpods"]);
+    assert!(!m.testing);
+}
+
+#[test]
+fn a_stale_peer_does_not_block_the_start() {
+    let (_d, s) = store();
+    let (mut m, _c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    write_peer(
+        &s,
+        InstanceHeartbeat::STALE_AFTER + Duration::from_millis(500),
+    );
+    m.hearing_start(t);
+    assert!(matches!(phase(&mut m), Phase::Running(_)));
+}
+
+/// The system switched the output while the test was paused, and the app has not heard of it.
+#[test]
+fn resume_on_another_output_stops_the_test() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    m.hearing_start(t);
+    m.hearing_pause(t);
+    let speakers = OutputDevice {
+        uid: "speakers".into(),
+        name: "Mac Studio Speakers".into(),
+    };
+    c.set_outputs(vec![speakers], Some("speakers"));
+    m.hearing_resume(t);
+    let h = m.hearing().unwrap();
+    assert_eq!(*h.phase(), Phase::Intro);
+    assert_eq!(h.stop_reason(), Some(StopReason::OutputChanged));
+    assert_eq!(c.volume_log(), ["max:airpods", "restore:airpods"]);
+}
+
+#[test]
+fn a_failed_start_brings_the_route_back() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    open(&mut m, t);
+    c.fail_next_tone_starts(1);
+    m.hearing_start(t);
+    assert_eq!(
+        m.hearing().unwrap().stop_reason(),
+        Some(StopReason::GeneratorFailed)
+    );
+    assert!(!m.testing);
+    m.tick(t + Duration::from_millis(500));
+    assert_eq!(
+        c.route_log(),
+        ["build:airpods", "teardown:airpods", "build:airpods"]
+    );
+}
+
+/// The start was refused with `VolumeNotSet`, and nothing is left on.
+fn assert_volume_not_set(m: &mut AppModel, s: &ProfileStore) {
+    let h = m.hearing().unwrap();
+    assert_eq!(*h.phase(), Phase::Intro);
+    assert_eq!(h.stop_reason(), Some(StopReason::VolumeNotSet));
+    assert_eq!(h.held_volume_uid(), None);
+    assert!(!h.remind_volume_down(), "nobody raised it by hand");
+    assert!(s.pending_volumes().is_empty());
+    assert!(!m.testing);
+}
+
+#[test]
+fn a_failed_volume_backup_stops_the_start() {
+    let (d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    // A directory where the file should be makes the save fail.
+    std::fs::create_dir(d.path().join("pending-volume.json")).unwrap();
+    open(&mut m, t);
+    m.hearing_start(t);
+    assert_volume_not_set(&mut m, &s);
+    assert!(c.volume_log().is_empty(), "{:?}", c.volume_log());
+}
+
+#[test]
+fn a_volume_that_cannot_be_read_stops_the_start() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    c.set_volume(&[(0, None)]);
+    open(&mut m, t);
+    m.hearing_start(t);
+    assert_volume_not_set(&mut m, &s);
+    assert!(c.volume_log().is_empty(), "{:?}", c.volume_log());
+}
+
+/// Channel 2 can be read first after the snapshot was taken.
+#[test]
+fn only_saved_elements_are_raised() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    c.set_volume(&[(1, Some(0.3)), (2, None)]);
+    let late = c.clone();
+    c.on_set_max(move |_| late.set_volume(&[(1, Some(0.3)), (2, Some(0.4))]));
+    open(&mut m, t);
+    m.hearing_start(t);
+    assert_eq!(c.volume(), [(1, Some(0.3)), (2, Some(0.4))]);
+    assert_volume_not_set(&mut m, &s);
+}
+
+#[test]
+fn every_channel_is_raised_and_gets_its_own_volume_back() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start(&s);
+    settle(&mut m, &mut t);
+    c.set_volume(&[(1, Some(0.3)), (2, Some(0.4))]);
+    open(&mut m, t);
+    m.hearing_start(t);
+    assert_eq!(c.volume(), [(1, Some(1.0)), (2, Some(1.0))]);
+    m.hearing_cancel(t);
+    assert_eq!(c.volume(), [(1, Some(0.3)), (2, Some(0.4))]);
 }
 
 #[test]

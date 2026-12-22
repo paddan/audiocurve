@@ -517,14 +517,43 @@ impl AppModel {
         Some(self.app_name(&host))
     }
 
+    /// `hearing_start_on` the current output.
     pub fn hearing_start(&mut self, now: Instant) {
-        if self.with_hearing(|h, env| h.may_start(env)) != Some(true) {
-            return;
+        if let Some(uid) = self.current_uid() {
+            self.hearing_start_on(&uid, now);
         }
-        // An older test's volume first, so the one saved now is the user's.
-        self.restore_pending_volumes(None);
-        self.with_hearing(|h, env| h.start(env, now));
+    }
+
+    /// Starts the test on `uid`, the output the user was shown. Does nothing if that is not the
+    /// current output or another check fails. The route is torn down before the volume goes up.
+    pub fn hearing_start_on(&mut self, uid: &str, now: Instant) {
+        if self.may_start_on(uid, now) {
+            // An older test's volume first, so the one saved now is the user's.
+            self.restore_pending_volumes(None);
+            self.testing = true;
+            self.sync_inputs(now);
+            let ev = self.controller.apply_now(now);
+            self.handle(ev, now);
+            // Restoring and tearing down take time in which anything may have changed.
+            if self.may_start_on(uid, now) {
+                self.with_hearing(|h, env| h.start(env, now));
+            } else {
+                self.testing = false;
+            }
+        }
         self.sync_inputs(now);
+    }
+
+    /// The checks Start makes. The output and the other hosts are read now: the app may not have
+    /// heard of a change yet.
+    fn may_start_on(&mut self, uid: &str, now: Instant) -> bool {
+        self.refresh_outputs(now);
+        self.refresh_peers();
+        if self.current_uid().as_deref() != Some(uid) {
+            self.with_hearing(|h, env| h.check_environment(env));
+            return false;
+        }
+        self.with_hearing(|h, env| h.may_start(env)) == Some(true)
     }
 
     /// "I hear it".
@@ -538,8 +567,15 @@ impl AppModel {
         self.sync_inputs(now);
     }
 
+    /// Raises the volume again, after the same checks as Start: another output or host that came
+    /// since the last check stops the test instead.
     pub fn hearing_resume(&mut self, now: Instant) {
-        self.with_hearing(|h, env| h.resume(env, now));
+        self.refresh_outputs(now);
+        self.refresh_peers();
+        self.with_hearing(|h, env| {
+            h.check_environment(env);
+            h.resume(env, now);
+        });
         self.sync_inputs(now);
     }
 
@@ -699,6 +735,12 @@ impl AppModel {
     }
 
     fn heartbeat(&mut self, now: Instant) {
+        self.refresh_peers();
+        self.heartbeat_at = now + InstanceHeartbeat::INTERVAL;
+    }
+
+    /// Writes this instance's heartbeat and reads the others'.
+    fn refresh_peers(&mut self) {
         let pid = std::process::id();
         self.store.write_heartbeat(&InstanceHeartbeat {
             pid,
@@ -708,7 +750,6 @@ impl AppModel {
         });
         let live = InstanceHeartbeat::live(&self.store.read_heartbeats(), SystemTime::now(), pid);
         self.other_hosts = live.into_iter().map(|b| b.host_bundle_id).collect();
-        self.heartbeat_at = now + InstanceHeartbeat::INTERVAL;
     }
 
     /// Reads the outputs. Only a real switch of the current output follows it, so a device

@@ -108,9 +108,11 @@ Målet är en enda startordning: rätt enhet → andra instanser → riv ljudvä
 
 **Gränssnitt:** `AppModel::hearing_start_on(&mut self, uid: &str, now: Instant)`. `hearing_start(now)` finns kvar och anropar den med aktuell utgång.
 
-- [ ] **Test** `the_intro_names_the_current_output_after_a_switch`: starta på AirPods, byt till högtalarna. Rubriken ska vara `Output: Mac Studio Speakers`. Upprepa när utgången försvinner: ingen enhet visas och Start är avstängd.
-- [ ] **Test** `start_on_another_output_than_shown_does_nothing`: `hearing_start_on("airpods", t)` när högtalarna är aktuella. `volume_log` ska vara tom och fasen `Intro`.
-- [ ] **Ändring:** i `View::read` visar `Phase::Intro` alltid aktuell utgång. Övriga faser visar testets enhet. `View` får `output_uid`, som Start skickar med. `hearing_start_on` läser om utgångarna och avbryter om `uid` inte är aktuell.
+- [x] **Test** `the_intro_names_the_current_output_after_a_switch`: starta på AirPods, byt till högtalarna. Rubriken ska vara `Output: Mac Studio Speakers`. Upprepa när utgången försvinner: ingen enhet visas och Start är avstängd.
+- [x] **Test** `start_on_another_output_than_shown_does_nothing`: `hearing_start_on("airpods", t)` när högtalarna är aktuella. `volume_log` ska vara tom och fasen `Intro`.
+- [x] **Ändring:** i `View::read` visar `Phase::Intro` alltid aktuell utgång. Övriga faser visar testets enhet. `View` får `output_uid`, som Start skickar med. `hearing_start_on` läser om utgångarna och avbryter om `uid` inte är aktuell.
+
+**Status: implementerat.** `start_on_another_output_than_shown_does_nothing` klickar på Start i vyn efter att systemet bytt utgång men innan appen hört det.
 
 ### 2.2 Höj bara det som är sparat (fynd 6)
 
@@ -120,9 +122,11 @@ Målet är en enda startordning: rätt enhet → andra instanser → riv ljudvä
 - `ProfileStore::save_pending_volume(&self, s: VolumeSnapshot) -> Result<VolumeSnapshot, StoreError>` returnerar den sammanslagna kopia som skrevs.
 - `Volume::set_max(&mut self, s: &VolumeSnapshot) -> bool` höjer exakt elementen i `s.scalars`.
 
-- [ ] **Test** `a_failed_volume_backup_stops_the_start`: skapa en katalog som heter `pending-volume.json` och starta. Fasen ska vara `Intro`, `stop_reason` `VolumeNotSet` och `volume_log` sakna `max:`.
-- [ ] **Test** `only_saved_elements_are_raised`: kopian har element 1, enheten har 1 och 2. `set_max` returnerar `false` och element 2 är orört.
-- [ ] **Ändring:** `raise_volume` går till manuell volym bara när `is_settable` är `false`. Saknad kopia eller skrivfel på en inställbar enhet ger `false`. Båda plattformarna kontrollerar att enhetens inställbara element är desamma som i kopian innan något skrivs. På Linux räknas kanalelementen; element 0 är medelvärdet.
+- [x] **Test** `a_failed_volume_backup_stops_the_start`: skapa en katalog som heter `pending-volume.json` och starta. Fasen ska vara `Intro`, `stop_reason` `VolumeNotSet` och `volume_log` sakna `max:`.
+- [x] **Test** `only_saved_elements_are_raised`: kopian har element 1, enheten har 1 och 2. `set_max` returnerar `false` och element 2 är orört.
+- [x] **Ändring:** `raise_volume` går till manuell volym bara när `is_settable` är `false`. Saknad kopia eller skrivfel på en inställbar enhet ger `false`. Båda plattformarna kontrollerar att enhetens inställbara element är desamma som i kopian innan något skrivs. På Linux räknas kanalelementen; element 0 är medelvärdet.
+
+**Status: implementerat.** Jämförelsen ligger i `VolumeSnapshot::has_exactly` i core och används av båda plattformarna. Tillkommit: `a_volume_that_cannot_be_read_stops_the_start` och `every_channel_is_raised_and_gets_its_own_volume_back`. En enhet på macOS med en inställbar kanal som aldrig går att läsa nekas nu; tidigare hoppades kanalen över. Linuxkoden är bara provad mot ersättningstyper för PipeWire, inte på en Linuxmaskin.
 
 ### 2.3 Riv ljudvägen före volymhöjningen (fynd 7 och 9)
 
@@ -135,10 +139,12 @@ Målet är en enda startordning: rätt enhet → andra instanser → riv ljudvä
 - `AppModel::refresh_peers(&mut self)` skriver egen heartbeat och läser andras. `heartbeat` anropar den.
 - `FakeControl::event_log()` ska även innehålla `build:` och `teardown:`.
 
-- [ ] **Test** `the_route_is_torn_down_before_the_volume_is_raised`: starta vid 250 ms med körande ljudväg. I `event_log` ska `teardown:airpods` komma före `max:airpods`.
-- [ ] **Test** `a_peer_that_just_appeared_blocks_start_and_resume`: skriv en färsk heartbeat från ett annat pid efter att introt öppnats. Start ger ingen volymhöjning. En heartbeat äldre än gränsen i `InstanceHeartbeat::live` blockerar inte.
-- [ ] **Test** `a_failed_start_brings_the_route_back`: `fail_next_tone_starts(1)`. Efter 500 ms ska ljudvägen vara byggd igen och `testing` vara `false`.
-- [ ] **Ändring:** `hearing_start_on` gör i ordning `refresh_peers`, `may_start`, `restore_pending_volumes`, `testing = true` + `sync_inputs` + `apply_now`, `may_start` igen och `start`. Faller den andra kontrollen återställs `testing`. `hearing_resume` börjar med `refresh_peers`.
+- [x] **Test** `the_route_is_torn_down_before_the_volume_is_raised`: starta vid 250 ms med körande ljudväg. I `event_log` ska `teardown:airpods` komma före `max:airpods`.
+- [x] **Test** `a_peer_that_just_appeared_blocks_start_and_resume`: skriv en färsk heartbeat från ett annat pid efter att introt öppnats. Start ger ingen volymhöjning. En heartbeat äldre än gränsen i `InstanceHeartbeat::live` blockerar inte.
+- [x] **Test** `a_failed_start_brings_the_route_back`: `fail_next_tone_starts(1)`. Efter 500 ms ska ljudvägen vara byggd igen och `testing` vara `false`.
+- [x] **Ändring:** `hearing_start_on` gör i ordning `refresh_peers`, `may_start`, `restore_pending_volumes`, `testing = true` + `sync_inputs` + `apply_now`, `may_start` igen och `start`. Faller den andra kontrollen återställs `testing`. `hearing_resume` börjar med `refresh_peers`.
+
+**Status: implementerat.** Alla kontroller, även av utgången, görs om efter rivningen (`may_start_on`). `hearing_resume` läser också om utgången och stoppar testet om den eller en annan instans ändrats. Loggen skriver `route:build:` och `route:teardown:`. Testet för andra instanser är delat i tre: `a_peer_that_just_appeared_blocks_the_start`, `a_peer_that_just_appeared_stops_the_test_on_resume` och `a_stale_peer_does_not_block_the_start`. Tillkommit: `sound_that_starts_during_the_teardown_stops_the_start`, `an_output_switch_during_the_teardown_stops_the_start` och `resume_on_another_output_stops_the_test`.
 
 ### 2.4 Pausa när utgången tystas (fynd 8)
 
@@ -146,8 +152,10 @@ Målet är en enda startordning: rätt enhet → andra instanser → riv ljudvä
 
 **Gränssnitt:** `PauseReason::Muted`.
 
-- [ ] **Test** `muting_pauses_and_repeats_the_presentation`: tysta under en ton och, i en andra körning, under svarsfönstret. Fasen ska bli `Paused(Muted)` och volymen återställas. Efter att ljudet slagits på och testet återupptagits ska samma ton, nivå och öra spelas igen.
-- [ ] **Ändring:** den körande grenen i `check_environment` läser `env.volume.is_muted(&uid)`. Kontrollera även precis innan `answer` räknar en missad ton, så att en tystning mellan två kontroller inte hinner räknas. Pausvyn har redan texten.
+- [x] **Test** `muting_pauses_and_repeats_the_presentation`: tysta under en ton och, i en andra körning, under svarsfönstret. Fasen ska bli `Paused(Muted)` och volymen återställas. Efter att ljudet slagits på och testet återupptagits ska samma ton, nivå och öra spelas igen.
+- [x] **Ändring:** den körande grenen i `check_environment` läser `env.volume.is_muted(&uid)`. Kontrollera även precis innan `answer` räknar en missad ton, så att en tystning mellan två kontroller inte hinner räknas. Pausvyn har redan texten.
+
+**Status: implementerat.** Tystningen kontrolleras inför varje steg (ton, svarsfönster, svar), så ingen ton spelas heller till en tystad utgång. Testet är delat i `muting_during_a_tone_pauses_and_repeats_it`, `muting_during_the_response_window_is_not_a_missed_tone` och `no_tone_is_played_to_a_muted_output`. En tystning som både börjar och slutar mellan två steg upptäcks inte.
 
 ---
 

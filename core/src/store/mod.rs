@@ -267,10 +267,13 @@ impl ProfileStore {
 
     /// Records the volume to restore, written before the volume is raised. An existing snapshot
     /// for the device is the original and is never replaced: only missing elements are added.
-    pub fn save_pending_volume(&self, s: VolumeSnapshot) {
+    /// Returns the device's snapshot as written.
+    pub fn save_pending_volume(&self, s: VolumeSnapshot) -> Result<VolumeSnapshot, StoreError> {
+        let uid = s.device_uid.clone();
         let mut all = self.pending_volumes();
         merge_pending(&mut all, s);
-        self.write_pending_volumes(&all);
+        files::write(&self.pending_volume_path(), &all)?;
+        all.into_iter().find(|p| p.device_uid == uid).ok_or(StoreError::NotFound)
     }
 
     /// After a restore attempt: keeps what is left of that device's snapshot, or forgets it.

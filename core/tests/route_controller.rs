@@ -358,3 +358,24 @@ fn early_tick_does_nothing() {
     assert!(h.log().is_empty());
     assert_eq!(h.c.next_deadline(), Some(deadline));
 }
+
+#[test]
+fn apply_now_does_not_wait_for_the_coalescing() {
+    let mut h = Harness::running();
+    let mut i = inputs("airpods");
+    i.testing = true;
+    h.set(i);
+    let e = h.c.apply_now(h.clock);
+    h.take(e);
+    assert_eq!(h.log(), teardown());
+    assert_eq!(h.seen.last(), Some(&T::Paused { device_uid: "airpods".into() }));
+    assert_eq!(h.c.next_deadline(), None);
+}
+
+#[test]
+fn apply_now_without_a_change_leaves_the_route_alone() {
+    let mut h = Harness::running();
+    let e = h.c.apply_now(h.clock);
+    assert_eq!(e, RouteEvents::default());
+    assert!(h.log().is_empty());
+}

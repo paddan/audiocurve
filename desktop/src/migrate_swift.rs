@@ -86,15 +86,11 @@ pub fn migrate(d: &SwiftDefaults, store: &ProfileStore, settings_root: &Path) ->
     let Some(json) = &d.pending_volume else {
         return false;
     };
-    let snapshots = parse_pending_volumes(json);
-    for snapshot in &snapshots {
-        store.save_pending_volume(snapshot.clone());
+    // A failed write keeps the Swift key (the only copy of the user's original volume) for the
+    // next launch to retry.
+    let mut saved = true;
+    for snapshot in parse_pending_volumes(json) {
+        saved &= store.save_pending_volume(snapshot).is_ok();
     }
-    // `save_pending_volume` reports no error: read back, so a failed write keeps the Swift key
-    // (the only copy of the user's original volume) for the next launch to retry.
-    snapshots.iter().all(|s| {
-        store
-            .pending_volume(&s.device_uid)
-            .is_some_and(|saved| s.scalars.keys().all(|k| saved.scalars.contains_key(k)))
-    })
+    saved
 }

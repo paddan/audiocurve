@@ -100,7 +100,7 @@ fn snapshot_set_max_and_restore_round_trip() {
     let (_pw, _audio, mut volume, uid, _restore, _dir) = start();
     let s = volume.snapshot(&uid).unwrap();
     assert!(s.scalars.contains_key(&0) && s.scalars.contains_key(&1));
-    assert!(volume.set_max(&uid));
+    assert!(volume.set_max(&s));
     let max = volume.snapshot(&uid).unwrap();
     assert!(max.scalars.values().all(|v| *v >= 0.99), "{max:?}");
     volume.restore(&s);
@@ -261,7 +261,7 @@ fn the_hearing_tests_max_volume_is_restored_while_the_route_runs() {
     });
     std::thread::sleep(Duration::from_millis(600));
     let before = volume.snapshot(&uid).unwrap();
-    assert!(volume.set_max(&uid));
+    assert!(volume.set_max(&before));
     std::thread::sleep(Duration::from_millis(600));
     volume.restore(&before);
     // Long enough for the mirror to have echoed every write both ways.
