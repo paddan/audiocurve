@@ -32,6 +32,11 @@ impl MeterState {
         }
     }
 
+    pub fn reset(&mut self) {
+        self.power = [0.0; 2];
+        self.peak_db = [FLOOR_DB; 2];
+    }
+
     /// Returns (rms dBFS, peak dBFS) per channel (full-scale sine = 0 dBFS).
     pub fn update(&mut self, l: &[f32], r: &[f32]) -> ([f32; 2], [f32; 2]) {
         debug_assert_eq!(l.len(), r.len());

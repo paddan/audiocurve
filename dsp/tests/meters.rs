@@ -1,5 +1,6 @@
 mod support;
 use audiocurve_dsp::meters::{AtomicMeters, MeterState};
+use audiocurve_dsp::{Handle, Params};
 use support::*;
 
 const FS: f64 = 48000.0;
@@ -56,4 +57,43 @@ fn atomic_meters_roundtrip() {
     assert_eq!(m.in_peak_db, [-3.0, -4.0]);
     assert_eq!(m.out_rms_db, [-5.0, -6.0]);
     assert_eq!(m.out_peak_db, [-7.0, -8.0]);
+}
+
+fn render(h: &Handle, x: &[f32]) {
+    let (mut l, mut r) = (x.to_vec(), x.to_vec());
+    for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+        unsafe { h.process(a, b) };
+    }
+}
+
+/// Safety is what the listener loses, and in bypass that is nothing.
+#[test]
+fn safety_is_zero_in_bypass() {
+    let x: Vec<f32> = sine(1000.0, 0.0, 3.0, FS).iter().map(|v| 0.85 * v).collect();
+    let mut p = Params::unity();
+    p.mpo_dbfs = -20.0;
+    for start_active in [false, true] {
+        let h = Handle::new(FS, 512).unwrap();
+        h.set_params(&p);
+        if start_active {
+            render(&h, &x[..24000]);
+            assert!(h.meters().reduction_db.iter().all(|&d| d > 15.0), "{:?}", h.meters().reduction_db);
+        }
+        h.set_bypass(true);
+        render(&h, &x);
+        let red = h.meters().reduction_db;
+        assert!(red.iter().all(|&d| d < 0.1), "started active {start_active}: {red:?}");
+    }
+}
+
+#[test]
+fn reset_clears_the_level_meters() {
+    let used = Handle::new(FS, 512).unwrap();
+    render(&used, &[0.4; 5000]);
+    unsafe { used.reset() };
+    let fresh = Handle::new(FS, 512).unwrap();
+    for h in [&used, &fresh] {
+        render(h, &[0.0; 512]);
+    }
+    assert_eq!(used.meters(), fresh.meters());
 }

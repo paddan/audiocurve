@@ -53,7 +53,7 @@ impl Engine {
     }
 
     pub fn set_params(&self, p: &Params) {
-        // Holding the lock also keeps the kernel's params single-writer.
+        // Held for both, so `last_params` is always what the kernel runs.
         let mut last = self.last_params.lock().unwrap_or_else(|e| e.into_inner());
         // The kernel ignores an invalid block; keep only what it accepted.
         if self.handle.set_params(p) {

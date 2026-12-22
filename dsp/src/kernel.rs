@@ -231,6 +231,11 @@ struct Activity {
     /// lasts exactly `fade_len` samples at every rate (an f32 step sum ends early).
     k: u32,
     fade_len: u32,
+    /// Per sample of the last `mix`: it is under the ceiling. True while any processed sound is
+    /// in the mix, and until the last input taken in during the fade has left it.
+    protect: Vec<bool>,
+    /// Samples left to protect once the mix is dry.
+    tail: usize,
     init: bool,
 }
 
@@ -255,6 +260,8 @@ impl Activity {
             dry: [vec![0.0; max_frames], vec![0.0; max_frames]],
             k: 0,
             fade_len: ((Self::FADE_S * fs).round() as u32).max(1),
+            protect: vec![false; max_frames],
+            tail: 0,
             init: false,
         }
     }
@@ -269,13 +276,8 @@ impl Activity {
         self.cross = 0.0;
         self.turn = 0.0;
         self.previous = [0.0; 4];
+        self.tail = 0;
         self.init = false;
-    }
-
-    /// True once the fade to inactive is complete (or the kernel started inactive): the
-    /// output is the dry input only.
-    fn fully_dry(&self) -> bool {
-        self.init && self.k == 0
     }
 
     /// Keep a copy of the (sanitized) input before processing.
@@ -310,7 +312,7 @@ impl Activity {
         sum
     }
 
-    /// Mix the processed `l`/`r` with the delayed dry input.
+    /// Mix the processed `l`/`r` with the delayed dry input, and set `protect`.
     fn mix(&mut self, active: bool, l: &mut [f32], r: &mut [f32]) {
         let target = if active { self.fade_len } else { 0 };
         if !self.init {
@@ -337,6 +339,9 @@ impl Activity {
             } else if self.k > target {
                 self.k -= 1;
             }
+            self.protect[i] = self.k > 0 || self.tail > 0;
+            // The fade's last sample is dry already, and its input leaves `delay` samples later.
+            self.tail = if self.k > 0 { delay + 1 } else { self.tail.saturating_sub(1) };
             if self.k < self.fade_len {
                 let g = self.k as f32 / self.fade_len as f32;
                 l[i] = g * l[i] + (1.0 - g) * dl;
@@ -407,6 +412,8 @@ impl Dsp {
     }
 
     fn reset(&mut self) {
+        self.in_meter.reset();
+        self.out_meter.reset();
         self.reduction.reset();
         self.activity.reset();
         self.classifier.reset();
@@ -479,20 +486,16 @@ impl Dsp {
                 cl.fill(0.0);
                 cr.fill(0.0);
             }
-            let active = p.active >= 0.5;
-            // Decided before the mix: a fade that ends inside this chunk keeps the ceiling
-            // until the next one, never the other way round.
-            let protect = active || !self.activity.fully_dry();
-            self.activity.mix(active, cl, cr);
-            if !limiter_on {
-                self.limiter.process_bypass(cl, cr);
-            } else if protect {
-                let link = &self.link_curve[..cl.len()];
-                self.limiter.process_linked(cl, cr, p.mpo_dbfs, link);
+            self.activity.mix(p.active >= 0.5, cl, cr);
+            let protect = &self.activity.protect[..cl.len()];
+            if limiter_on {
+                self.limiter.process_protected(cl, cr, p.mpo_dbfs, &self.link_curve[..cl.len()], protect);
             } else {
-                // Fully inactive: transparent, the gain releases smoothly to unity.
-                let link = &self.link_curve[..cl.len()];
-                self.limiter.release_linked(cl, cr, link);
+                self.limiter.process_bypass(cl, cr, protect);
+            }
+            // The bands' reduction is not heard once their sound has left the mix.
+            if !protect.contains(&true) {
+                (red_l, red_r) = (0.0, 0.0);
             }
             let (rms, peak) = self.out_meter.update(cl, cr);
             meters.store_out(rms, peak);
@@ -508,6 +511,8 @@ impl Dsp {
 /// FFI object (`ac_kernel`).
 pub struct Handle {
     params: TripleBuffer<Params>,
+    /// Held while `params` is written. The audio thread never takes it.
+    writer: Mutex<()>,
     meters: AtomicMeters,
     capture: Capture,
     reader: Mutex<Reader>,
@@ -516,8 +521,8 @@ pub struct Handle {
     bypass: AtomicBool,
 }
 
-// SAFETY: `params` is single-writer/single-reader (see `set_params`/`process`), `meters`
-// and `bypass` are atomic, and `dsp` is only touched from the (single) audio thread via the unsafe
+// SAFETY: `params` is written under `writer` and read only in `process`, `meters` and `bypass`
+// are atomic, and `dsp` is only touched from the (single) audio thread via the unsafe
 // `process`/`reset` whose contract requires that.
 unsafe impl Sync for Handle {}
 unsafe impl Send for Handle {}
@@ -531,6 +536,7 @@ impl Handle {
         let latency = (dsp.limiter.latency_frames() + Ear::lookahead(fs)) as u32;
         Some(Box::new(Handle {
             params: TripleBuffer::new(Params::unity()),
+            writer: Mutex::new(()),
             meters: AtomicMeters::new(),
             capture: Capture::new(),
             reader: Mutex::new(Reader::new(fs)),
@@ -541,12 +547,14 @@ impl Handle {
     }
 
     /// Publishes `p` if it is valid (`Params::is_valid`) and returns whether it did; an invalid
-    /// block is ignored whole, so the last valid one (or the defaults) stays in force. Must be
-    /// called from one thread at a time.
+    /// block is ignored whole, so the last valid one (or the defaults) stays in force. Any
+    /// thread but the audio thread: writers wait for each other.
     pub fn set_params(&self, p: &Params) -> bool {
         let ok = p.is_valid();
         if ok {
-            self.params.write(*p);
+            let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: the lock keeps every other writer out.
+            unsafe { self.params.write(*p) };
         }
         ok
     }
@@ -559,7 +567,8 @@ impl Handle {
         debug_assert_eq!(l.len(), r.len());
         let n = l.len().min(r.len());
         let _ftz = FtzGuard::new();
-        let mut p = self.params.read();
+        // SAFETY: the only reader, and the caller contract allows one `process` at a time.
+        let mut p = unsafe { self.params.read() };
         if self.bypass.load(Ordering::Relaxed) {
             p.active = 0.0;
         }
@@ -606,6 +615,39 @@ impl Handle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_set_params_never_tears() {
+        let block = |v: f64| {
+            let mut p = Params::unity();
+            let fit = crate::params::BandFitting { gain_soft_db: v, gain_loud_db: v, compression_ratio: v };
+            (p.left, p.right, p.music_left, p.music_right) = ([fit; BAND_COUNT], [fit; BAND_COUNT], [fit; BAND_COUNT], [fit; BAND_COUNT]);
+            (p.input_gain_db, p.output_gain_db) = (v, v);
+            p
+        };
+        let (a, b) = (block(1.0), block(2.0));
+        let h = Handle::new(48000.0, 64).unwrap();
+        h.set_params(&a);
+        let writing = std::sync::atomic::AtomicU32::new(2);
+        std::thread::scope(|s| {
+            for p in [&a, &b] {
+                let (h, writing) = (&h, &writing);
+                s.spawn(move || {
+                    for _ in 0..200_000 {
+                        h.set_params(p);
+                    }
+                    writing.fetch_sub(1, Ordering::Release);
+                });
+            }
+            let mut torn = 0;
+            while writing.load(Ordering::Acquire) > 0 {
+                // SAFETY: the only reader; nothing calls `process`.
+                let p = unsafe { h.params.read() };
+                torn += u32::from(p != a && p != b);
+            }
+            assert_eq!(torn, 0);
+        });
+    }
 
     #[test]
     fn soft_knee_shape() {

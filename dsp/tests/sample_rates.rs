@@ -118,6 +118,42 @@ fn ceiling_holds_through_both_fades_at_every_rate() {
     }
 }
 
+/// Everything taken in during the fade leaves under the ceiling, wherever the fade ends in a
+/// block: the last sample with a processed share, and the last one of the 50 ms.
+#[test]
+fn the_ceiling_holds_to_the_last_mixed_sample() {
+    let check = |fs: f64| {
+        let ms = |t: f64| (t * fs / 1000.0).round() as usize;
+        let fade = ms(50.0);
+        for block in [128, 240, 480, 512, 600, 800, ms(10.0)] {
+            for (at, bypass) in [(fade - 2 - ms(3.0), false), (fade - 2 - ms(3.0), true), (fade - 1, false)] {
+                let h = Handle::new(fs, 2048).unwrap();
+                let mut p = Params::unity();
+                p.mpo_dbfs = -20.0;
+                h.set_params(&p);
+                let mut x = vec![0f32; block + at + 1 + h.latency_frames() as usize];
+                x[block + at] = 0.95;
+                let mut r = x.clone();
+                for (k, (a, b)) in x.chunks_mut(block).zip(r.chunks_mut(block)).enumerate() {
+                    if k == 1 {
+                        p.active = if bypass { 1.0 } else { 0.0 };
+                        h.set_params(&p);
+                        h.set_bypass(bypass);
+                    }
+                    unsafe { h.process(a, b) };
+                }
+                let out = peak(&x).max(peak(&r));
+                assert!(out <= 0.1, "{fs} Hz, block {block}, frame {at}, bypass {bypass}: {out}");
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for fs in [44100.0, 48000.0, 88200.0, 96000.0, 192000.0] {
+            s.spawn(move || check(fs));
+        }
+    });
+}
+
 #[test]
 fn distortion_and_noise_stay_low_at_every_rate() {
     for fs in RATES {

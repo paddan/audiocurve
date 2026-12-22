@@ -8,7 +8,7 @@
 
 **Teknik:** Rust (`dsp/`, `core/`, `desktop/`), Swift (`AU/`, `Packages/AudioCurveCore`), Make.
 
-**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1–5 är genomförda, övriga återstår.
+**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1–6 är genomförda, etapp 7 återstår.
 
 ## Granskningens resultat
 
@@ -331,14 +331,16 @@ Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n sjä
 
 **Gränssnitt:** `Limiter::process_protected(&mut self, l, r, ceiling_dbfs: f64, link: &[f32], protect: &[bool])`, `pub(crate)`.
 
-- [ ] **Test** `the_ceiling_holds_to_the_last_mixed_sample`: impuls 0,95 vid `round(0,050·fs) − 2 − round(0,003·fs)`, taket −20 dBFS. Alla fem samplingsfrekvenser, blockstorlekarna 128, 240, 480, 512, 600, 800 och 10 ms, både `active = 0` och bypass. Utvärdet ska vara högst 0,1.
-- [ ] **Test** `starting_in_bypass_is_transparent_at_every_block_size`: impuls 0,85 vid sampel 10, block 64–4 096, även efter `reset`. Sampel 410 ska vara 0,85.
-- [ ] **Ändring:**
+- [x] **Test** `the_ceiling_holds_to_the_last_mixed_sample`: impuls 0,95 vid `round(0,050·fs) − 2 − round(0,003·fs)`, taket −20 dBFS. Alla fem samplingsfrekvenser, blockstorlekarna 128, 240, 480, 512, 600, 800 och 10 ms, både `active = 0` och bypass. Utvärdet ska vara högst 0,1.
+- [x] **Test** `starting_in_bypass_is_transparent_at_every_block_size`: impuls 0,85 vid sampel 10, block 64–4 096, även efter `reset`. Sampel 410 ska vara 0,85.
+- [x] **Ändring:**
   - `Activity::mix` fyller en förallokerad `Vec<bool>`. Ett sampel är skyddat när `active` är sant, när `k > 0` och under ytterligare `round(0,003·fs)` sampel efter övertoningen. Förlängningen gör att allt ljud som kommit in under de 50 ms går ut under taket.
   - Limitern fördröjer flaggan `TP_DELAY` sampel och väljer både klippnivå och `c_guard`/`k0` efter den fördröjda flaggan.
   - `reset` nollställer båda. `fully_dry` ersätts.
 
 Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester är gröna. Utan förlängningen faller `ceiling_holds_through_the_fade_to_inactive` med −19,8 dBFS. Kör `cargo test --release --test bench -- --ignored` före och efter, eftersom beslutet nu tas per sampel.
+
+**Status: implementerat.** Avvikelser: skyddet varar ett sampel längre än planen säger, eftersom övertoningens sista sampel redan är helt torrt. Provkörningens variant slutade två sampel för tidigt, och testet prövar därför också det sista samplet som kommer in under de 50 ms. Flaggan sparas även när limitern är avstängd. Annars skulle en limiter som slås på i bypass ändra ljudet (`turning_the_limiter_on_or_off_in_bypass_changes_nothing`). Hastigheten är oförändrad: cirka 355 µs per block om 512 sampel före och efter, av en budget på 1 067 µs.
 
 ### 6.2 Rätt mätare (fynd 22 och 30)
 
@@ -346,16 +348,20 @@ Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester �
 
 **Filer:** `dsp/src/kernel.rs`, `dsp/src/meters.rs`, test i `dsp/tests/meters.rs`.
 
-- [ ] **Test** `safety_is_zero_in_bypass`: sinus 1 kHz med amplitud 0,85 i 3 s i bypass, taket −20. Reduktionen ska vara under 0,1 dB i båda öronen.
-- [ ] **Test** `reset_clears_the_level_meters`: 5 000 sampel på 0,4, `reset`, 512 nollor. Mätarna ska visa samma värden som en ny kärna.
-- [ ] **Ändring:** bandens reduktion räknas bara med när något sampel i blocket är skyddat. Limiterns egen reduktion räknas alltid, eftersom den påverkar utsignalen medan den släpper. `reset` nollställer `in_meter` och `out_meter`.
+- [x] **Test** `safety_is_zero_in_bypass`: sinus 1 kHz med amplitud 0,85 i 3 s i bypass, taket −20. Reduktionen ska vara under 0,1 dB i båda öronen.
+- [x] **Test** `reset_clears_the_level_meters`: 5 000 sampel på 0,4, `reset`, 512 nollor. Mätarna ska visa samma värden som en ny kärna.
+- [x] **Ändring:** bandens reduktion räknas bara med när något sampel i blocket är skyddat. Limiterns egen reduktion räknas alltid, eftersom den påverkar utsignalen medan den släpper. `reset` nollställer `in_meter` och `out_meter`.
+
+**Status: implementerat.** Testet av Safety prövar både start i bypass och byte till bypass.
 
 ### 6.3 Säkert gränssnitt för parameterbufferten (fynd 19)
 
 **Filer:** `dsp/src/triple.rs`, `dsp/src/kernel.rs`, test i `dsp/tests/triple.rs`.
 
-- [ ] **Test** `concurrent_set_params_never_tears`: två trådar anropar `Handle::set_params` med var sitt block medan en tredje kör `process`. Varje läst block ska vara ett av de två.
-- [ ] **Ändring:** `TripleBuffer::read` och `write` blir `unsafe fn` med dokumenterat kontrakt. `Handle` får `writer: Mutex<()>`, som `set_params` håller. Ljudtråden tar aldrig låset.
+- [x] **Test** `concurrent_set_params_never_tears`: två trådar anropar `Handle::set_params` med var sitt block medan en tredje kör `process`. Varje läst block ska vara ett av de två.
+- [x] **Ändring:** `TripleBuffer::read` och `write` blir `unsafe fn` med dokumenterat kontrakt. `Handle` får `writer: Mutex<()>`, som `set_params` håller. Ljudtråden tar aldrig låset.
+
+**Status: implementerat.** Avvikelse: testet ligger i `dsp/src/kernel.rs` och läser bufferten direkt i stället för via `process`, eftersom ett sönderblandat block då syns exakt. Utan låset blev 59 425 läsningar fel. Inget anrop till `set_params` görs från ljudtråden, varken i skrivbordsappen eller i AU:n.
 
 ---
 
