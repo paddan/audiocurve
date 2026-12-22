@@ -51,6 +51,7 @@ jobs:
           (cd core && cargo test)
           (cd desktop && cargo test)
           (cd Packages/AudioCurveCore && swift test)
+          make test-au
 
       - name: Build
         run: |

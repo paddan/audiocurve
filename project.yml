@@ -27,7 +27,9 @@ targets:
   AudioCurveAU:
     type: app-extension
     platform: macOS
-    sources: [AU]
+    sources:
+      - path: AU
+        excludes: [Tests]
     dependencies:
       - package: AudioCurveCore
     settings:

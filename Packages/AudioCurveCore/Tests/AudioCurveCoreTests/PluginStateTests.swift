@@ -3,7 +3,7 @@ import Testing
 @testable import AudioCurveCore
 
 @Test func roundTrip() {
-    let state = PluginState(version: PluginState.currentVersion, profile: exampleProfile())
+    let state = PluginState(version: PluginState.currentVersion, profile: exampleProfile(), sourceID: UUID())
     let decoded = PluginState.decode(state.encoded())
     #expect(decoded == state)
     #expect(decoded.profile != nil)
@@ -29,14 +29,39 @@ import Testing
     #expect(PluginState.decode(state.encoded()).profile == nil)
 }
 
-@Test func resolveKeepsCurrentWhenHostHasNoProfile() {
-    let current = exampleProfile()
-    #expect(PluginState.resolve(hostProfile: nil, current: current) == current)
-    #expect(PluginState.resolve(hostProfile: nil, current: nil) == nil)
+@Test func stateWithoutSourceIDDecodes() throws {
+    let old = PluginState(version: PluginState.currentVersion, profile: exampleProfile()).encoded()
+    #expect(!String(decoding: old, as: UTF8.self).contains("sourceID"))
+    let decoded = PluginState.decode(old)
+    #expect(decoded.profile == exampleProfile())
+    #expect(decoded.sourceID == nil)
 }
 
-@Test func resolvePrefersHostProfile() {
+private func resolve(_ profile: HearingProfile?, source: UUID?, current: WorkingCopy?, known: UUID? = nil) -> WorkingCopy? {
+    PluginState.resolve(host: PluginState(version: PluginState.currentVersion, profile: profile, sourceID: source),
+                        current: current) { $0 == known }
+}
+
+@Test func resolveKeepsCurrentWhenHostHasNoProfile() {
+    let id = UUID()
+    let current = WorkingCopy(profile: exampleProfile(), sourceID: id)
+    #expect(resolve(nil, source: nil, current: current) == current)
+    #expect(resolve(nil, source: UUID(), current: current) == current)
+    #expect(resolve(nil, source: nil, current: nil) == nil)
+}
+
+@Test func resolvePrefersHostProfileWithItsOwnSource() {
+    let id = UUID()
+    let current = WorkingCopy(profile: .flat(), sourceID: UUID())
     let host = exampleProfile()
-    #expect(PluginState.resolve(hostProfile: host, current: .flat()) == host)
-    #expect(PluginState.resolve(hostProfile: host, current: nil) == host)
+    #expect(resolve(host, source: id, current: current, known: id) == WorkingCopy(profile: host, sourceID: id))
+    #expect(resolve(host, source: id, current: nil, known: id) == WorkingCopy(profile: host, sourceID: id))
+}
+
+@Test func resolveNeverPairsAHostProfileWithTheCurrentSource() {
+    let current = WorkingCopy(profile: .flat(), sourceID: UUID())
+    let host = exampleProfile()
+    let withoutSource = WorkingCopy(profile: host, sourceID: nil)
+    #expect(resolve(host, source: nil, current: current, known: current.sourceID) == withoutSource)
+    #expect(resolve(host, source: UUID(), current: current, known: current.sourceID) == withoutSource)
 }

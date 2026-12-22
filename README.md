@@ -142,7 +142,7 @@ Other targets and options:
 | `make release SIGN_IDENTITY="Developer ID Application: …"` | Sign with a Developer ID (hardened runtime, secure timestamp) instead of ad hoc |
 | `make notarize SIGN_IDENTITY="…" NOTARY_PROFILE=<profile>` | Notarize and staple; create the profile once with `xcrun notarytool store-credentials` |
 | `make uninstall` | Unregister the extension and remove the app from `/Applications` |
-| `make test` | Run the Rust tests (`dsp/`, `core/`, `desktop/`) and the Swift package tests |
+| `make test` | Run the Rust tests (`dsp/`, `core/`, `desktop/`), the Swift package tests and, on macOS, the Audio Unit tests (`AU/Tests/`) |
 | `make screenshots` | Redraw the README screenshots in `docs/screenshots` (made-up audiogram and devices; your own profiles are not touched) |
 | `make clean` | Remove `build/` |
 

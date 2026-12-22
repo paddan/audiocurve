@@ -24,13 +24,16 @@ use crate::ui::widgets::{
 
 type Bands = [BandFitting; BAND_COUNT];
 
-/// Both prescriptions for one ear, from the same profile and levels.
+/// Both prescriptions for one ear, from the same profile and levels, as the kernel gets them.
 fn fittings(p: &HearingProfile, ear: Ear, l: &Levels) -> (Bands, Bands) {
     let (s, t, soften) = (l.strength / 100.0, l.tone / 100.0, l.soften_s / 100.0);
-    (
-        fitting::bands_softened(p, ear, s, t, soften, Prescription::Speech),
-        fitting::bands_softened(p, ear, s, t, soften, Prescription::Music),
-    )
+    let bands = |rx| {
+        fitting::effective(
+            fitting::bands_softened(p, ear, s, t, soften, rx),
+            l.compression,
+        )
+    };
+    (bands(Prescription::Speech), bands(Prescription::Music))
 }
 
 /// The input level (dBFS in a band) of the medium gain marker, about that of an /s/ in speech.
@@ -269,4 +272,38 @@ fn bar_rect(g: &GainGeometry, ear: Ear, alone: bool, band: usize, value: f64) ->
     };
     let (y0, y1) = (g.y(0.0) as f32, g.y(value) as f32);
     Rect::from_min_size(pos2(x, y0.min(y1)), vec2(bw, (y1 - y0).abs().max(1.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Soft, medium and loud markers all show the fixed gain, and match the kernel's parameters.
+    #[test]
+    fn without_compression_every_marker_shows_the_same_gain() {
+        let mut p = HearingProfile::flat();
+        for point in &mut p.left.points {
+            point.threshold_db_hl = 60.0;
+        }
+        let l = Levels {
+            strength: 100.0,
+            compression: false,
+            ..Levels::default()
+        };
+        let both = fittings(&p, Ear::Left, &l);
+        let sent = l.params(Some(&p), true);
+        assert_eq!(both, (sent.left, sent.music_left));
+        for (mode, speech) in [
+            (CompressionMode::Speech, 0.0),
+            (CompressionMode::Music, 0.0),
+            (CompressionMode::Auto, 0.3),
+        ] {
+            let effect = in_effect(&both, mode, speech);
+            let medium = medium_gain(&both, mode, speech);
+            for i in 0..BAND_COUNT {
+                assert_eq!(effect[i].gain_soft_db, effect[i].gain_loud_db);
+                assert!((medium[i] - effect[i].gain_soft_db).abs() < 1e-9);
+            }
+        }
+    }
 }

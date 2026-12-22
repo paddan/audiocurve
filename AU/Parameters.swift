@@ -1,7 +1,7 @@
 import AudioToolbox
 import AudioCurveCore
 
-public enum ParamAddress: AUParameterAddress {
+public enum ParamAddress: AUParameterAddress, CaseIterable {
     case strength = 0, mpo = 1, outputGain = 2, mode = 3, compression = 4, limiter = 5, inputGain = 6, tone = 7,
          softenS = 8
 
@@ -18,11 +18,6 @@ public enum ParamAddress: AUParameterAddress {
         case .softenS: "softenS"
         }
     }
-
-    /// One of the level controls remembered per output (`LevelSettings`).
-    static var levels: [ParamAddress] { [.strength, .inputGain, .outputGain, .tone, .mpo, .softenS] }
-
-    var isLevel: Bool { Self.levels.contains(self) }
 }
 
 /// Plain values behind the parameter tree. Strength is a percentage (0...100).
@@ -73,15 +68,6 @@ struct ParamValues: Sendable {
     var levels: LevelSettings {
         LevelSettings(strength: strength, inputGainDB: inputGain, outputGainDB: outputGain, tone: tone, mpoDBFS: mpo,
                       softenS: softenS)
-    }
-
-    mutating func apply(_ l: LevelSettings) {
-        strength = l.strength
-        inputGain = l.inputGainDB
-        outputGain = l.outputGainDB
-        tone = l.tone
-        mpo = l.mpoDBFS
-        softenS = l.softenS
     }
 }
 

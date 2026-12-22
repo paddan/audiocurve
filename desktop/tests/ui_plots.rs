@@ -4,13 +4,15 @@ use std::time::{Duration, Instant};
 
 use audiocurve_app::i18n::{self, Lang};
 use audiocurve_app::model::app::{AppModel, Launch};
-use audiocurve_app::model::editor::{Editor, Pane};
+use audiocurve_app::model::editor::{Editor, Pane, TrimSelection};
 use audiocurve_app::platform::fake::{FakeControl, fake};
 use audiocurve_app::ui::geometry::PlotGeometry;
 use audiocurve_app::ui::spectrum::SpectrumEars;
 use audiocurve_app::ui::{audiogram, gain, spectrum, theme, widgets};
+use audiocurve_core::CENTERS;
 use audiocurve_core::editing::PointSelection;
-use audiocurve_core::profile::Ear;
+use audiocurve_core::fitting::CompressionMode;
+use audiocurve_core::profile::{Ear, HearingProfile};
 use audiocurve_core::store::ProfileStore;
 use egui::{Event, Modifiers, PointerButton, Pos2, Vec2, vec2};
 use egui_kittest::Harness;
@@ -219,6 +221,42 @@ fn gain_and_spectrum_render_after_pumping_noise() {
     assert_eq!(h.state().ears, SpectrumEars::Left);
     let value = h.get_by_label("Spectrum").value().unwrap_or_default();
     assert!(!value.contains("Right:"), "{value}");
+}
+
+/// 60 dB HL at 1 kHz, Speech, full strength: 36 dB for soft sounds, or a fixed 15 dB without
+/// compression. The chart must show what the kernel gets.
+#[test]
+fn the_gain_chart_shows_the_fixed_gain_when_compression_is_off() {
+    let (_d, mut m, _c) = model();
+    let mut p = HearingProfile::flat();
+    for point in &mut p.left.points {
+        point.threshold_db_hl = 60.0;
+    }
+    m.editor.set_profile(p, Instant::now());
+    m.editor.pane = Pane::Gain;
+    let band = CENTERS.iter().position(|&f| f == 1000.0).unwrap();
+    m.editor.trim_selection = Some(TrimSelection {
+        ear: Ear::Left,
+        band,
+    });
+    m.levels.strength = 100.0;
+    let mut h = Harness::builder()
+        .with_size(SIZE)
+        .with_context_setup(theme::apply)
+        .build_ui_state(|ui, m: &mut AppModel| gain::show(ui, m, Instant::now()), m);
+    for (mode, compression, shown) in [
+        (CompressionMode::Speech, true, "gain 36 dB"),
+        (CompressionMode::Speech, false, "gain 15 dB"),
+        (CompressionMode::Music, true, "gain 27 dB"),
+        (CompressionMode::Music, false, "gain 18 dB"),
+    ] {
+        let m = h.state_mut();
+        m.levels.mode = mode;
+        m.levels.compression = compression;
+        h.run();
+        let label = h.get_by_label("Gain per band").value().unwrap_or_default();
+        assert!(label.ends_with(shown), "{mode:?}, {compression}: {label}");
+    }
 }
 
 /// A long translation must not push a segmented control past its column (it would push the

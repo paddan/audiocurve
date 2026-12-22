@@ -277,6 +277,23 @@ fn compression_off_gives_fixed_loud_gain() {
 }
 
 #[test]
+fn effective_is_what_the_kernel_gets() {
+    let profile = uniform_profile(60.0);
+    let at1k = CENTERS.iter().position(|&f| f == 1000.0).unwrap();
+    for (compression, soft, loud) in [(true, 36.0, 15.0), (false, 15.0, 15.0)] {
+        let mut input = ParamsInput::new(Some(&profile), 1.0, -3.0, 0.0, CompressionMode::Speech);
+        input.compression = compression;
+        let p = fitting::params(&input);
+        let speech = fitting::effective(bands(&profile, Ear::Left, 1.0, Prescription::Speech), compression);
+        let music = fitting::effective(bands(&profile, Ear::Left, 1.0, Prescription::Music), compression);
+        assert_eq!(p.left, speech);
+        assert_eq!(p.music_left, music);
+        assert!((speech[at1k].gain_soft_db - soft).abs() < 1e-9);
+        assert!((speech[at1k].gain_loud_db - loud).abs() < 1e-9);
+    }
+}
+
+#[test]
 fn limiter_flag_passes_through() {
     let mut input = ParamsInput::new(None, 0.5, -3.0, 0.0, CompressionMode::Music);
     input.limiter = false;

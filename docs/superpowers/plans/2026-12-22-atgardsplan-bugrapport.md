@@ -8,7 +8,7 @@
 
 **Teknik:** Rust (`dsp/`, `core/`, `desktop/`), Swift (`AU/`, `Packages/AudioCurveCore`), Make.
 
-**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1–3 är genomförda, övriga återstår.
+**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1–4 är genomförda, övriga återstår.
 
 ## Granskningens resultat
 
@@ -39,6 +39,7 @@ Rapporten stämmer. Inget fynd kunde avfärdas, alla 84 kodlänkar pekar rätt o
 - **29b.** Vid 54–56 tecken lyckas första kopian av en profil, men den andra misslyckas. Åtgärdas i 5.5.
 - **35. README säger emot sig själv.** Avsnittet Download beskriver .deb, .rpm och AppImage, men längre ned står "There is no download for Linux yet". Åtgärdas i 7.5.
 - **36. Volymtangenterna når inte enheten när det är tyst (Linux).** Med AudioCurve på och inget ljud som spelas rapporterar PipeWire 1.4.2 ingen volym för AudioCurves sink, och `wpctl set-volume` ändrar inte enheten. När ljud spelas fungerar det. Därför faller `volume_keys_on_audiocurve_reach_the_device_and_the_input_stays_at_unity`, även på koden före etapp 3. Orsaken är inte utredd och andra PipeWire-versioner är inte provade. Inte åtgärdat.
+- **37. AU:n skriver över appens tilldelningar.** AU:n läser `assignments.json` bara när den skapas. Tilldelas en profil till utgången i AU:n skrivs hela filen från den gamla kopian, så tilldelningar som appen har gjort under tiden försvinner. Återskapat: appens tilldelning till en annan utgång var borta efteråt. Fanns före etapp 4. Inte åtgärdat.
 
 ## Gemensamma villkor
 
@@ -202,7 +203,9 @@ I dag saknar `AU/` egna tester. Granskningen kunde ändå köra AU:n i ett frist
 
 **Gränssnitt:** `AudioCurveAudioUnit.storeFactory: () -> ProfileStore`, statisk, standardvärde `ProfileStore.standard`. `make test-au` bygger `AU/*.swift`, `AU/UI/*.swift` och testfilen till ett program och kör det. `make test` anropar `test-au` på macOS.
 
-- [ ] **Test:** programmet skapar AU:n mot en tillfällig mapp, renderar 60 block om 512 sampel och kontrollerar att en direkt skrivning av Output gain till −24 dB ger −24 ± 0,1 dB. Avslutar med kod 1 vid fel.
+- [x] **Test:** programmet skapar AU:n mot en tillfällig mapp, renderar 60 block om 512 sampel och kontrollerar att en direkt skrivning av Output gain till −24 dB ger −24 ± 0,1 dB. Avslutar med kod 1 vid fel.
+
+**Status: implementerat.** 18 tester, som också kan köras var för sig med namnet som argument. Allt renderas i minnet, så inget spelas upp. Tillkommit: Makefilen bygger om Swiftmodulen när SDK:n har bytt version (annars stoppar `swiftc`), och `release.yml` kör `make test-au`.
 
 ### 4.2 Rätt källprofil efter återställning (fynd 3)
 
@@ -210,9 +213,11 @@ I dag saknar `AU/` egna tester. Granskningen kunde ändå köra AU:n i ett frist
 
 **Gränssnitt:** `PluginState.sourceID: UUID?`, versionen är fortfarande 1. `PluginState.resolve(host: PluginState, current: WorkingCopy?, exists: (UUID) -> Bool) -> WorkingCopy?`.
 
-- [ ] **Test** i `PluginStateTests`: värdprofil med känt ID behåller ID:t, värdprofil med okänt eller saknat ID ger `sourceID == nil`, tomt värdtillstånd behåller både profil och ID, och JSON utan `sourceID` går att avkoda.
-- [ ] **Test** i AU-programmet: A är arbetskopia. Återställ profil B med `leftTrimDB[3] = 15` utan ID, före och efter att editorn öppnats. `save()` ska returnera `false`, så att gränssnittet frågar efter namn, och A på disk ska vara oförändrad.
-- [ ] **Ändring:** `fullState` skriver `sourceID`. Återställningen sätter `sourceID` före `profile` på huvudkön, eftersom editorn läser ID:t när profilen ändras.
+- [x] **Test** i `PluginStateTests`: värdprofil med känt ID behåller ID:t, värdprofil med okänt eller saknat ID ger `sourceID == nil`, tomt värdtillstånd behåller både profil och ID, och JSON utan `sourceID` går att avkoda.
+- [x] **Test** i AU-programmet: A är arbetskopia. Återställ profil B med `leftTrimDB[3] = 15` utan ID, före och efter att editorn öppnats. `save()` ska returnera `false`, så att gränssnittet frågar efter namn, och A på disk ska vara oförändrad.
+- [x] **Ändring:** `fullState` skriver `sourceID`. Återställningen sätter `sourceID` före `profile` på huvudkön, eftersom editorn läser ID:t när profilen ändras.
+
+**Status: implementerat.** `sourceID` sätts inte före `profile` på huvudkön, utan båda byts samtidigt under samma lås. Då kan varken editorn eller en värd som läser `fullState` från en annan tråd se den nya profilen med den gamla källan. En session som är sparad före den här versionen saknar ID och visas som osparad tills den sparats. Samma regel finns i Rustversionen, `core/src/plugin_state.rs`.
 
 ### 4.3 Ta bort den oanvända värdkanalen (fynd 18)
 
@@ -220,8 +225,10 @@ I dag saknar `AU/` egna tester. Granskningen kunde ändå köra AU:n i ett frist
 
 Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n själv och testerna.
 
-- [ ] **Test** i AU-programmet: spara två profiler och ladda en. Varken `fullState` eller `fullStateForDocument` får innehålla den andra profilens namn eller UUID, eller något enhets-ID.
-- [ ] **Ändring:** ta bort `channelStatus`, `statusSnapshot`, `run(_:)` och det som bara nås när `isAppInstance` är sant. Gamla sessioner som innehåller nyckeln ska fortfarande gå att öppna.
+- [x] **Test** i AU-programmet: spara två profiler och ladda en. Varken `fullState` eller `fullStateForDocument` får innehålla den andra profilens namn eller UUID, eller något enhets-ID.
+- [x] **Ändring:** ta bort `channelStatus`, `statusSnapshot`, `run(_:)` och det som bara nås när `isAppInstance` är sant. Gamla sessioner som innehåller nyckeln ska fortfarande gå att öppna.
+
+**Status: implementerat.** Även den oanvända texten "Unsaved" är borttagen ur AU:ns strängkatalog. `PluginViewModel.swift` behövde inte ändras. `OutputSwitch` och `OutputAssignments.setLevels` i Swiftpaketet används nu bara av sina egna tester och är kvar.
 
 ### 4.4 Schemalagda parameterändringar (fynd 17)
 
@@ -229,8 +236,10 @@ Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n sjä
 
 **Rekommendation:** låt renderblocket lägga händelserna i en låsfri kö som töms på huvudkön, samma väg som en direkt skrivning. Slutvärdet blir rätt i vanliga värdar, men tidpunkten är inte exakt på samplet, och vid offlinerendering kan ändringen komma för sent. Exakt tid kräver att nivåparametrarna kan ändras från ljudtråden i kärnan. Det arbetet är större, och AU:n ska ändå flyttas till Rust med nih-plug. Välj den större lösningen nu bara om AU:n används med automation eller offlinerendering i en DAW.
 
-- [ ] **Test:** skicka −24 dB som omedelbar händelse, som händelse vid sampel 5 248 och som ramp. När huvudkön har tömts och ytterligare 0,5 s renderats ska nivån vara −24 ± 0,1 dB och parametern visa −24.
-- [ ] **Ändring:** kön är förallokerad med 256 platser. En ramp går till sitt slutvärde. Är kön full behålls det senaste värdet per parameter.
+- [x] **Test:** skicka −24 dB som omedelbar händelse, som händelse vid sampel 5 248 och som ramp. När huvudkön har tömts och ytterligare 0,5 s renderats ska nivån vara −24 ± 0,1 dB och parametern visa −24.
+- [x] **Ändring:** kön är förallokerad med 256 platser. En ramp går till sitt slutvärde. Är kön full behålls det senaste värdet per parameter.
+
+**Status: implementerat** enligt rekommendationen. I stället för en kö med 256 platser sparas det senaste värdet per parameter, så den kan inte bli full. Renderblocket väcker huvudkön bara när det finns ändringar. Tillkommit: tester för flera hundra ändringar i samma block, okänd parameter och att renderblocket inte allokerar. Inte provat i en extern värd.
 
 ### 4.5 Diagram efter verklig inställning (fynd 25)
 
@@ -238,8 +247,10 @@ Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n sjä
 
 **Gränssnitt:** `fitting::effective(b: [BandFitting; BAND_COUNT], compression: bool) -> [BandFitting; BAND_COUNT]`. I Swift `FittingRule.effective(_:compression:)`.
 
-- [ ] **Test:** 60 dB HL vid 1 kHz, Speech, Strength 100 %. Med kompression av ska diagrammet visa 15 dB för både svagt och starkt ljud, med kompression på 36 och 15 dB. Värdena ska vara desamma som i `Params`.
-- [ ] **Ändring:** `params` och båda diagrammen använder `effective`.
+- [x] **Test:** 60 dB HL vid 1 kHz, Speech, Strength 100 %. Med kompression av ska diagrammet visa 15 dB för både svagt och starkt ljud, med kompression på 36 och 15 dB. Värdena ska vara desamma som i `Params`.
+- [x] **Ändring:** `params` och båda diagrammen använder `effective`.
+
+**Status: implementerat.** Appens test läser diagrammets etikett, och ett test i `gain.rs` jämför markörerna för svagt, medelstarkt och starkt ljud med `Params`.
 
 ---
 

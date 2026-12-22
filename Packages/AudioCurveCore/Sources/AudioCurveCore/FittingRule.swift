@@ -111,6 +111,12 @@ public enum FittingRule {
         return den <= 0 ? maxRatio : min(max(60 / den, 1), maxRatio)
     }
 
+    /// The fitting the kernel gets: `b` itself, or without compression a fixed gain in every band,
+    /// its loud-level gain.
+    public static func effective(_ b: [BandFitting], compression: Bool) -> [BandFitting] {
+        compression ? b : b.map { BandFitting(gainSoftDB: $0.gainLoudDB, gainLoudDB: $0.gainLoudDB, compressionRatio: 1) }
+    }
+
     /// Linear blend of two fittings for display (weight 1 = `speech`, 0 = `music`). The ratio is
     /// recomputed from the blended gains and not clamped.
     public static func blend(_ speech: [BandFitting], _ music: [BandFitting], weight: Double) -> [BandFitting] {
@@ -138,7 +144,7 @@ public enum FittingRule {
     }
 
     /// Builds the C parameter block. A nil profile yields unity fitting on all bands.
-    /// `compression: false` gives every band a fixed gain (its loud-level gain, ratio 1:1);
+    /// `compression: false` gives every band a fixed gain (see `effective`);
     /// `limiter: false` turns off the band budget and the lookahead limiter in the kernel.
     public static func params(profile: HearingProfile?, strength: Double, tone: Double = 0, softenS: Double = 0,
                               mpoDBFS: Double,
@@ -148,12 +154,9 @@ public enum FittingRule {
         var p = ac_params()
         let s = clampStrength(strength)
         let unity = BandFitting(gainSoftDB: 0, gainLoudDB: 0, compressionRatio: 1)
-        func linear(_ b: [BandFitting]) -> [BandFitting] {
-            compression ? b : b.map { BandFitting(gainSoftDB: $0.gainLoudDB, gainLoudDB: $0.gainLoudDB, compressionRatio: 1) }
-        }
         func set(_ ear: Ear, _ rx: Prescription) -> [BandFitting] {
-            linear(profile.map { bands(for: $0, ear: ear, strength: s, tone: tone, softenS: softenS, prescription: rx) }
-                   ?? Array(repeating: unity, count: Bands.count))
+            effective(profile.map { bands(for: $0, ear: ear, strength: s, tone: tone, softenS: softenS, prescription: rx) }
+                      ?? Array(repeating: unity, count: Bands.count), compression: compression)
         }
         func fill(_ set: UnsafeMutableRawBufferPointer, _ b: [BandFitting]) {
             let dst = set.bindMemory(to: ac_band_fitting.self)
