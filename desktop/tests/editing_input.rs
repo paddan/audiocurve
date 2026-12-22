@@ -331,6 +331,44 @@ fn trim_drag_is_clamped_to_20() {
 }
 
 #[test]
+fn loading_a_profile_cancels_a_point_drag() {
+    let (d, mut e) = editor();
+    let store = ProfileStore::new(d.path().to_path_buf());
+    let flat = store.save_new("Flat", &HearingProfile::flat()).unwrap();
+    let now = Instant::now();
+
+    let g = PlotGeometry::new(W, H);
+    let (x, y) = (g.x(1000.0), g.y(55.0));
+    e.begin_drag(x, y, W, H, 0.0..=40.0, now);
+    assert_eq!(e.selection, sel(Ear::Left, 1000.0));
+    assert!(e.load(flat.id));
+    e.drag(x, g.y(40.0), W, H, false, now);
+    assert!(
+        e.profile == Some(HearingProfile::flat()),
+        "the loaded profile was edited"
+    );
+}
+
+#[test]
+fn loading_a_profile_cancels_a_trim_drag() {
+    let (d, mut e) = editor();
+    let store = ProfileStore::new(d.path().to_path_buf());
+    let flat = store.save_new("Flat", &HearingProfile::flat()).unwrap();
+    let now = Instant::now();
+
+    e.pane = Pane::Gain;
+    let range = -10.0..=50.0;
+    let g = GainGeometry::new(W, H, range.clone());
+    let x = g.plot.min_x + g.plot.width / 12.0 * 3.5 - 3.0; // left bar of band 3
+    let y = g.plot.min_y + g.plot.height / 2.0;
+    e.begin_drag(x, y, W, H, range, now);
+    assert!(e.trim_selection.is_some());
+    assert!(e.load(flat.id));
+    e.drag(x, y - 50.0, W, H, false, now);
+    assert_eq!(e.profile.as_ref().unwrap().left_trim_db, [0.0; 12]);
+}
+
+#[test]
 fn band_compression_edits_the_selected_bar_on_the_ears_shown() {
     let (_d, mut e) = editor();
     e.pane = Pane::Gain;

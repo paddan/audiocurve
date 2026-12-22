@@ -11,9 +11,10 @@ use audiocurve_app::model::settings::Settings;
 use audiocurve_app::model::status::{Tone, status_text};
 use audiocurve_app::platform::PlatformEvent;
 use audiocurve_app::platform::fake::{FakeControl, fake};
+use audiocurve_app::ui::geometry::PlotGeometry;
 use audiocurve_core::heartbeat::InstanceHeartbeat;
 use audiocurve_core::outputs::{LevelSettings, OutputAssignments, OutputDevice};
-use audiocurve_core::profile::HearingProfile;
+use audiocurve_core::profile::{Ear, HearingProfile};
 use audiocurve_core::route::{RouteFailure, RouteTarget};
 use audiocurve_core::store::ProfileStore;
 use support::example_profile;
@@ -764,4 +765,51 @@ fn switching_back_within_the_coalescing_window_keeps_the_engine_live() {
     let level = m.engine().meters().in_rms_db[0];
     assert!(level > -60.0, "the route plays another engine: {level} dB");
     assert_eq!(m.engine().last_params().mpo_dbfs, -20.0);
+}
+
+/// Drags the left 1 kHz point to 20 dB HL on AirPods, switches to `to` with the button down and
+/// drags on to 40. Then back to AirPods, which saves unsaved edits. The thresholds of A and B on
+/// disk.
+fn drag_across_a_switch(to: Option<&str>) -> (f64, f64) {
+    const W: f64 = 640.0;
+    const H: f64 = 300.0;
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start_with_ceilings(&s, -1.0, -1.0);
+    let g = PlotGeometry::new(W, H);
+    let x = g.x(1000.0);
+    m.editor.active_ear = Ear::Left;
+    m.editor.begin_drag(x, g.y(0.0), W, H, 0.0..=40.0, t);
+    m.editor.drag(x, g.y(20.0), W, H, false, t);
+    match to {
+        Some(uid) => switch_to(&c, uid),
+        None => {
+            c.set_outputs(vec![], None);
+            c.emit(PlatformEvent::OutputsChanged);
+        }
+    }
+    advance(&mut m, &mut t, 10);
+    m.editor.drag(x, g.y(40.0), W, H, false, t);
+    m.editor.end_drag();
+    advance(&mut m, &mut t, 700);
+    switch_to(&c, "airpods");
+    advance(&mut m, &mut t, 700);
+    m.editor.save();
+    let saved = |name: &str| {
+        let p = s.list().into_iter().find(|p| p.name == name).unwrap();
+        let a = p.profile.audiogram(Ear::Left).clone();
+        let q = a.points.iter().find(|q| q.frequency_hz == 1000.0);
+        q.unwrap().threshold_db_hl
+    };
+    (saved("A"), saved("B"))
+}
+
+#[test]
+fn an_output_switch_during_a_drag_leaves_the_new_profile_alone() {
+    assert_eq!(drag_across_a_switch(Some("aids")), (20.0, 0.0));
+}
+
+#[test]
+fn a_drag_goes_on_when_the_output_disappears() {
+    // No other profile is loaded, so the drag still moves the profile it started on.
+    assert_eq!(drag_across_a_switch(None), (40.0, 0.0));
 }

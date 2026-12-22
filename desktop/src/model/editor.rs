@@ -271,7 +271,9 @@ impl Editor {
         Ok(saved)
     }
 
+    /// Also ends a drag: with the button still down it would go on in the profile loaded next.
     fn clear_selection(&mut self) {
+        self.drag = None;
         self.selection = None;
         self.trim_selection = None;
         self.typed_buffer.clear();
