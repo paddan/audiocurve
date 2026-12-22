@@ -135,7 +135,7 @@ impl AppModel {
             ui_requests: Vec::new(),
         };
         m.update_dock_icon();
-        m.refresh_outputs();
+        m.refresh_outputs(now);
         m.restore_pending_volumes(None);
         m.apply_params();
         m.store.prune_heartbeats(SystemTime::now());
@@ -153,7 +153,7 @@ impl AppModel {
         for e in self.platform.audio.poll_events() {
             match e {
                 PlatformEvent::OutputsChanged => {
-                    self.refresh_outputs();
+                    self.refresh_outputs(now);
                     self.with_hearing(|h, env| h.check_environment(env));
                     // A device that left mid-test may be back: give it its volume.
                     self.restore_pending_volumes(self.held_volume_uid().as_deref());
@@ -666,12 +666,18 @@ impl AppModel {
 
     /// A new engine with the current params; the controller then rebuilds the route with it.
     fn reload_engine(&mut self, now: Instant) {
+        self.swap_engine();
+        self.sync_inputs(now);
+    }
+
+    /// Puts a clean engine with the current params in place of the shared one. A route that is
+    /// still built keeps the old engine with its old params, and has to be rebuilt.
+    fn swap_engine(&mut self) {
         let p = self.params();
-        let e = Engine::new(SAMPLE_RATE, MAX_FRAMES);
+        let e = Engine::new(self.engine().sample_rate(), MAX_FRAMES);
         e.set_params(&p);
         *self.engine.borrow_mut() = Arc::new(e);
         self.applied = Some(p);
-        self.sync_inputs(now);
     }
 
     fn params(&self) -> Params {
@@ -707,7 +713,7 @@ impl AppModel {
 
     /// Reads the outputs. Only a real switch of the current output follows it, so a device
     /// list change does not undo a profile the user loaded by hand.
-    fn refresh_outputs(&mut self) {
+    fn refresh_outputs(&mut self, now: Instant) {
         // Levels still waiting out their delay belong to the output we may be leaving.
         self.flush_levels_save();
         let current = self.platform.audio.current_output();
@@ -718,6 +724,11 @@ impl AppModel {
         if switched {
             self.assignments = self.store.load_assignments();
             self.follow_output();
+            // The old output's route runs until its teardown. With its own engine it keeps its
+            // ceiling until then, and none of its sound is left for the new output.
+            self.swap_engine();
+            // Also when the output is back before the route was torn down.
+            self.controller.invalidate(now);
         }
     }
 

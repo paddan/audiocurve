@@ -3,8 +3,10 @@ mod support;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use audiocurve_app::engine::Engine;
 use audiocurve_app::i18n::{self, formatted_date_time};
 use audiocurve_app::model::app::{AppModel, Launch};
+use audiocurve_app::model::levels::Levels;
 use audiocurve_app::model::settings::Settings;
 use audiocurve_app::model::status::{Tone, status_text};
 use audiocurve_app::platform::PlatformEvent;
@@ -656,4 +658,110 @@ fn a_tray_host_that_goes_away_hides_the_tray_on_the_next_tick() {
     t += Duration::from_millis(250);
     m.tick(t);
     assert!(!c.tray_visible());
+}
+
+/// Running on AirPods, with a flat profile and its own ceiling assigned to each of AirPods and
+/// the hearing aids.
+fn start_with_ceilings(
+    store: &ProfileStore,
+    airpods_mpo: f64,
+    aids_mpo: f64,
+) -> (AppModel, FakeControl, Instant) {
+    let a = store.save_new("A", &HearingProfile::flat()).unwrap();
+    let b = store.save_new("B", &HearingProfile::flat()).unwrap();
+    let mut assignments = OutputAssignments::default();
+    for (device, id, mpo) in [(airpods(), a.id, airpods_mpo), (aids(), b.id, aids_mpo)] {
+        let levels = LevelSettings {
+            mpo_dbfs: mpo,
+            ..Levels::default().to_settings()
+        };
+        assignments.assign(&device, Some(id), Some(levels));
+    }
+    store.save_assignments(&assignments);
+    let (mut m, c, mut t) = start(store);
+    // Start on another output, so AirPods' own profile and levels are loaded.
+    switch_to(&c, "speakers");
+    settle(&mut m, &mut t);
+    switch_to(&c, "airpods");
+    settle(&mut m, &mut t);
+    assert_eq!(m.route_state(), &running("airpods"));
+    assert_eq!(m.levels.mpo_dbfs, airpods_mpo);
+    (m, c, t)
+}
+
+/// Ticks every 10 ms for `ms`.
+fn advance(m: &mut AppModel, t: &mut Instant, ms: u64) {
+    for _ in 0..ms / 10 {
+        *t += Duration::from_millis(10);
+        m.tick(*t);
+    }
+}
+
+/// Runs `x` through both channels in blocks of 512, as a route's callbacks do. The peak out.
+fn play(e: &Engine, x: &[f32]) -> f32 {
+    let mut peak = 0f32;
+    for block in x.chunks(512) {
+        let (mut l, mut r) = (block.to_vec(), block.to_vec());
+        // SAFETY: only this thread processes, in blocks under `max_frames`.
+        unsafe { e.process(&mut l, &mut r) };
+        peak = l.iter().chain(&r).fold(peak, |a, v| a.max(v.abs()));
+    }
+    peak
+}
+
+#[test]
+fn the_old_route_keeps_its_params_until_teardown() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start_with_ceilings(&s, -20.0, -1.0);
+    let old = m.engine();
+    let built = c.route_log().len();
+    switch_to(&c, "aids");
+    advance(&mut m, &mut t, 10);
+    assert_eq!(c.route_log().len(), built, "AirPods' route still runs");
+    assert_eq!(m.levels.mpo_dbfs, -1.0, "the aids' levels are loaded");
+    assert_eq!(old.last_params().mpo_dbfs, -20.0);
+    let tone: Vec<f32> = (0..9600).map(|i| 0.8 * (i as f32 * 0.13).sin()).collect();
+    assert!(play(&old, &tone) <= 0.1, "over AirPods' ceiling");
+    advance(&mut m, &mut t, 400);
+    assert_eq!(c.route_log()[built..], ["teardown:airpods", "build:aids"]);
+    assert_eq!(m.engine().last_params().mpo_dbfs, -1.0);
+}
+
+#[test]
+fn a_new_output_starts_silent() {
+    for callbacks_until_teardown in [false, true] {
+        let (_d, s) = store();
+        let (mut m, c, mut t) = start_with_ceilings(&s, -1.0, -20.0);
+        let old = m.engine();
+        let mut pulse = [0f32; 512];
+        pulse[180] = 0.90;
+        play(&old, &pulse);
+        switch_to(&c, "aids");
+        advance(&mut m, &mut t, 10);
+        if callbacks_until_teardown {
+            play(&old, &[0.0; 9600]);
+        }
+        advance(&mut m, &mut t, 400);
+        assert_eq!(m.route_state(), &running("aids"));
+        assert_eq!(
+            play(&m.engine(), &[0.0; 1024]),
+            0.0,
+            "AirPods' sound came out on the aids (callbacks: {callbacks_until_teardown})"
+        );
+    }
+}
+
+#[test]
+fn switching_back_within_the_coalescing_window_keeps_the_engine_live() {
+    let (_d, s) = store();
+    let (mut m, c, mut t) = start_with_ceilings(&s, -20.0, -1.0);
+    switch_to(&c, "aids");
+    advance(&mut m, &mut t, 10);
+    switch_to(&c, "airpods");
+    advance(&mut m, &mut t, 500);
+    assert_eq!(m.route_state(), &running("airpods"));
+    c.pump(48_000);
+    let level = m.engine().meters().in_rms_db[0];
+    assert!(level > -60.0, "the route plays another engine: {level} dB");
+    assert_eq!(m.engine().last_params().mpo_dbfs, -20.0);
 }
