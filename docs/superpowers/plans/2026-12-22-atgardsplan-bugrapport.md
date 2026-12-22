@@ -1,0 +1,380 @@
+# Åtgärdsplan för buggrapporten
+
+> **För agenter:** använd `superpowers:subagent-driven-development` eller `superpowers:executing-plans` och ta en uppgift i taget. Stegen har kryssrutor (`- [ ]`).
+
+**Mål:** rätta de 34 fynden i [buggrapporten](../../bug-report.md) och ett ytterligare fel som granskningen hittade, i en ordning där risk för hörsel och sparade profiler kommer först.
+
+**Upplägg:** sju etapper, grupperade efter gemensam orsak. Varje etapp kan släppas för sig. Etapp 1–3 är de viktiga.
+
+**Teknik:** Rust (`dsp/`, `core/`, `desktop/`), Swift (`AU/`, `Packages/AudioCurveCore`), Make.
+
+**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1 är genomförd, övriga återstår.
+
+## Granskningens resultat
+
+Rapporten stämmer. Inget fynd kunde avfärdas, alla 84 kodlänkar pekar rätt och testsviten ger samma resultat som rapporten anger (682 godkända, 0 fel). Fynden är kontrollerade med egna provkörningar, eftersom rapportens bevisarkiv inte ligger i repot.
+
+| Kontroll | Fynd |
+|---|---|
+| Återskapat i körning | 1–5, 7–9, 15–18, 20–23, 26–28, 30, 31, 33, 34 |
+| Delvis återskapat, resten bekräftat i koden | 6 (macOS-delen), 12 (själva avbrottet), 25 (AU-diagrammet), 29 (Swift) |
+| Bekräftat enbart i koden | 10, 11, 13, 14, 19, 24, 32 |
+
+**Inte kontrollerat:** riktig PipeWire, extern AU-värd, uppspelning på fysisk enhet och rapportens uppgift om 18 Rust- och 5 AU-kontroller i bevisarkivet.
+
+### Ändrad prioritet
+
+| Fynd | Rapporten | Här | Skäl |
+|---|---|---|---|
+| 1 | Kritisk | Mindre | Gäller de sista 16 samplen (0,33 ms) av övertoningen, som då är minst 99,4 % originalljud. Samma nivå släpps igenom avsiktligt direkt efteråt. |
+| 3 | Kritisk | Större | Kräver att användaren trycker Save, och gränssnittet visar vilken profil som skrivs. |
+| 4 | Kritisk | Större | Kräver utgångsbyte under en pågående dragning. Skrivningen sker däremot utan varning. |
+| 9 | Större | Mindre | Testet avbryts och volymen återställs inom 2,1 s. Bara andra Rust-instanser syns. |
+| 14 | Större | Mindre | Kräver 64 anslutningar utan att sinken hinner läsa. |
+| 13 | Större | Större, tidigt | Värre än beskrivet: inte heller Av i AudioCurve ger ljudet tillbaka, bara att avsluta appen. |
+
+### Nya fynd
+
+- **5b. Den gamla utgången får den nya utgångens tak.** Vid varje byte får den ännu körande utgången den nya profilen och det nya taket tills den rivs, cirka 200 ms. Med taket 0,1 på A uppmättes 0,8168 på A, alltså 18 dB över. Till skillnad från fynd 5 krävs inga uteblivna anrop. Åtgärdas i 1.1.
+- **29b.** Vid 54–56 tecken lyckas första kopian av en profil, men den andra misslyckas. Åtgärdas i 5.5.
+- **35. README säger emot sig själv.** Avsnittet Download beskriver .deb, .rpm och AppImage, men längre ned står "There is no download for Linux yet". Åtgärdas i 7.5.
+
+## Gemensamma villkor
+
+- Varje uppgift följer samma ordning: skriv testet, se det falla av rätt skäl, gör ändringen, kör testfilen och därefter `make test`, gör en commit (`fix(område): …`).
+- Vyer i `AU/` använder `@ViewState`, aldrig `@State`.
+- Ljudtråden får inte allokera eller låsa.
+- Nya texter läggs in på alla åtta språk i `desktop/strings/Localizable.xcstrings` och, för AU:n, `AU/Localizable.xcstrings`.
+- Ändra inte befintliga säkerhetstester för att få dem gröna.
+- Provkör aldrig med hörapparaterna som utgång. Bara AirPods är valda under **Active on**.
+
+## Särskilda risker
+
+Lägen som rapporten inte tar upp men som åtgärderna lätt missar. Varje rad har ett test i den angivna uppgiften.
+
+1. Byte A→B→A inom 200 ms: reglagen måste styra den motor som faktiskt spelar (1.1).
+2. Utgången försvinner helt under en dragning eller ett test (1.2, 2.1).
+3. Hörseltestet misslyckas efter att ljudvägen rivits: den måste byggas upp igen (2.3).
+4. Enheten kommer tillbaka med annat antal kanaler än volymkopian har (2.2).
+5. En äldre AU-session utan sparat käll-ID öppnas (4.2).
+
+---
+
+## Etapp 1. Utgångsbyte
+
+### 1.1 Egen ljudmotor per utgång (fynd 5 och 5b)
+
+**Filer:** `desktop/src/model/app.rs`, test i `desktop/tests/app_model.rs`.
+
+**Gränssnitt:** `fn swap_engine(&mut self, now: Instant)` i `AppModel`. `refresh_outputs` får parametern `now: Instant`.
+
+- [x] **Test** `the_old_route_keeps_its_params_until_teardown`: A har taket −20, B har −1. Spara `m.engine()` före bytet. 10 ms efter bytet ska `route_log` fortfarande sluta med `build:airpods`, den sparade motorns `last_params().mpo_dbfs` vara −20 och `m.engine()` ha −1.
+- [x] **Test** `a_new_output_starts_silent`: impuls 0,90 vid sampel 180 på A, byt till B utan fler anrop, mata 1 024 tysta sampel. Toppvärdet på B ska vara exakt 0. Upprepa med anrop fram till rivningen.
+- [x] **Test** `switching_back_within_the_coalescing_window_keeps_the_engine_live`: A→B→A inom 20 ms, vänta 500 ms, `c.pump(48_000)`. `m.engine().meters().in_rms_db[0]` ska vara över −60.
+- [x] **Ändring:** `swap_engine` lägger en ny `Engine` med samma samplingsfrekvens och aktuella parametrar i `self.engine`, sätter `self.applied` och anropar `self.controller.invalidate(now)`. Anropa den i `refresh_outputs` efter `follow_output` när utgången bytts.
+
+`invalidate` är nödvändigt. Utan det behåller kontrollern den gamla ljudvägen vid A→B→A, medan reglagen styr en motor som inte spelar. Lösningen är provkörd i en kopia: alla tre fallen ger rätt resultat, det tredje faller utan `invalidate`, och alla 249 befintliga desktoptester går igenom.
+
+**Status: implementerat.** `swap_engine` tar ingen parameter; `refresh_outputs` anropar `invalidate` direkt efter. `reload_engine` använder samma funktion, så en omladdad motor behåller utgångens samplingsfrekvens i stället för att börja på 48 kHz. Inte provat med riktiga ljudenheter.
+
+### 1.2 Avbryt dragning när profilen byts (fynd 4)
+
+**Filer:** `desktop/src/model/editor.rs`, test i `desktop/tests/editing_input.rs` och `desktop/tests/app_model.rs`.
+
+- [x] **Test** `loading_a_profile_cancels_the_drag`: börja dra vänster 1 kHz vid 0 dB HL, kör `load(b)`, dra till 40. B ska vara 0 dB HL. Gör samma sak med en dragning i Gain.
+- [x] **Test** `an_output_switch_during_a_drag_leaves_both_profiles_alone`: byt utgång under dragningen och byt tillbaka. Läs A och B från disk: ingen av dem får ändras efter bytet. Upprepa när utgången försvinner (`set_outputs(.., None)`): dragningen fortsätter då på A, eftersom profilen inte byts.
+- [x] **Ändring:** `clear_selection` sätter även `self.drag = None`.
+
+**Status: implementerat.** Testet i `editing_input.rs` är delat i två: `loading_a_profile_cancels_a_point_drag` och `loading_a_profile_cancels_a_trim_drag`. I `app_model.rs` heter testet `an_output_switch_during_a_drag_leaves_the_new_profile_alone`, och fallet när utgången försvinner har ett eget, `a_drag_goes_on_when_the_output_disappears`. En dragning avslutas även när en ny tom profil skapas.
+
+### 1.3 Inga försök med gamla förutsättningar (fynd 15)
+
+**Filer:** `core/src/route/controller.rs`, test i `core/tests/route_controller.rs`.
+
+- [x] **Test** `a_pending_retry_is_dropped_when_inputs_change`: första bygget misslyckas vid 200 ms, `enabled = false` vid 650 ms, `tick` vid 701 ms. Inget bygge får ske. Upprepa med annan utgång (bara den nya byggs) och med `testing = true`.
+- [x] **Ändring:** `schedule_apply` sätter `self.retry = None` innan den kontrollerar `apply_at`. Den schemalagda körningen bygger själv om det behövs, med ett nytt försök i reserv.
+
+**Status: implementerat.** Testet är delat i tre: `turning_off_drops_a_pending_retry`, `a_hearing_test_drops_a_pending_retry` och `another_output_drops_a_pending_retry_and_is_built_itself`.
+
+---
+
+## Etapp 2. Hörseltestets start och volym
+
+Målet är en enda startordning: rätt enhet → andra instanser → riv ljudvägen → kontrollera igen → starta tongeneratorn → spara volymen → höj.
+
+### 2.1 Starta på den enhet som visas (fynd 2)
+
+**Filer:** `desktop/src/ui/hearing_test.rs`, `desktop/src/model/app.rs`, test i `desktop/tests/ui_hearing_settings.rs`.
+
+**Gränssnitt:** `AppModel::hearing_start_on(&mut self, uid: &str, now: Instant)`. `hearing_start(now)` finns kvar och anropar den med aktuell utgång.
+
+- [ ] **Test** `the_intro_names_the_current_output_after_a_switch`: starta på AirPods, byt till högtalarna. Rubriken ska vara `Output: Mac Studio Speakers`. Upprepa när utgången försvinner: ingen enhet visas och Start är avstängd.
+- [ ] **Test** `start_on_another_output_than_shown_does_nothing`: `hearing_start_on("airpods", t)` när högtalarna är aktuella. `volume_log` ska vara tom och fasen `Intro`.
+- [ ] **Ändring:** i `View::read` visar `Phase::Intro` alltid aktuell utgång. Övriga faser visar testets enhet. `View` får `output_uid`, som Start skickar med. `hearing_start_on` läser om utgångarna och avbryter om `uid` inte är aktuell.
+
+### 2.2 Höj bara det som är sparat (fynd 6)
+
+**Filer:** `core/src/store/mod.rs`, `desktop/src/platform/mod.rs`, `platform/{macos,linux}/volume.rs`, `platform/fake.rs`, `desktop/src/model/hearing.rs`, test i `core/tests/volume_snapshot.rs` och `desktop/tests/hearing_session.rs`.
+
+**Gränssnitt:**
+- `ProfileStore::save_pending_volume(&self, s: VolumeSnapshot) -> Result<VolumeSnapshot, StoreError>` returnerar den sammanslagna kopia som skrevs.
+- `Volume::set_max(&mut self, s: &VolumeSnapshot) -> bool` höjer exakt elementen i `s.scalars`.
+
+- [ ] **Test** `a_failed_volume_backup_stops_the_start`: skapa en katalog som heter `pending-volume.json` och starta. Fasen ska vara `Intro`, `stop_reason` `VolumeNotSet` och `volume_log` sakna `max:`.
+- [ ] **Test** `only_saved_elements_are_raised`: kopian har element 1, enheten har 1 och 2. `set_max` returnerar `false` och element 2 är orört.
+- [ ] **Ändring:** `raise_volume` går till manuell volym bara när `is_settable` är `false`. Saknad kopia eller skrivfel på en inställbar enhet ger `false`. Båda plattformarna kontrollerar att enhetens inställbara element är desamma som i kopian innan något skrivs. På Linux räknas kanalelementen; element 0 är medelvärdet.
+
+### 2.3 Riv ljudvägen före volymhöjningen (fynd 7 och 9)
+
+**Bygger på:** 2.1, 2.2.
+
+**Filer:** `core/src/route/controller.rs`, `desktop/src/model/app.rs`, `desktop/src/platform/fake.rs`, test i `core/tests/route_controller.rs` och `desktop/tests/hearing_session.rs`.
+
+**Gränssnitt:**
+- `RouteController::apply_now(&mut self, now: Instant) -> RouteEvents` kör den väntande ändringen direkt.
+- `AppModel::refresh_peers(&mut self)` skriver egen heartbeat och läser andras. `heartbeat` anropar den.
+- `FakeControl::event_log()` ska även innehålla `build:` och `teardown:`.
+
+- [ ] **Test** `the_route_is_torn_down_before_the_volume_is_raised`: starta vid 250 ms med körande ljudväg. I `event_log` ska `teardown:airpods` komma före `max:airpods`.
+- [ ] **Test** `a_peer_that_just_appeared_blocks_start_and_resume`: skriv en färsk heartbeat från ett annat pid efter att introt öppnats. Start ger ingen volymhöjning. En heartbeat äldre än gränsen i `InstanceHeartbeat::live` blockerar inte.
+- [ ] **Test** `a_failed_start_brings_the_route_back`: `fail_next_tone_starts(1)`. Efter 500 ms ska ljudvägen vara byggd igen och `testing` vara `false`.
+- [ ] **Ändring:** `hearing_start_on` gör i ordning `refresh_peers`, `may_start`, `restore_pending_volumes`, `testing = true` + `sync_inputs` + `apply_now`, `may_start` igen och `start`. Faller den andra kontrollen återställs `testing`. `hearing_resume` börjar med `refresh_peers`.
+
+### 2.4 Pausa när utgången tystas (fynd 8)
+
+**Filer:** `desktop/src/model/hearing.rs`, `desktop/src/ui/hearing_test.rs`, test i `desktop/tests/hearing_session.rs`.
+
+**Gränssnitt:** `PauseReason::Muted`.
+
+- [ ] **Test** `muting_pauses_and_repeats_the_presentation`: tysta under en ton och, i en andra körning, under svarsfönstret. Fasen ska bli `Paused(Muted)` och volymen återställas. Efter att ljudet slagits på och testet återupptagits ska samma ton, nivå och öra spelas igen.
+- [ ] **Ändring:** den körande grenen i `check_environment` läser `env.volume.is_muted(&uid)`. Kontrollera även precis innan `answer` räknar en missad ton, så att en tystning mellan två kontroller inte hinner räknas. Pausvyn har redan texten.
+
+---
+
+## Etapp 3. Linux: ljudet ska alltid komma tillbaka
+
+Testerna körs i de virtuella maskinerna med `AUDIOCURVE_HW_TESTS=1 cargo test --test linux_route -- --test-threads=1`.
+
+### 3.1 Lämna tillbaka standardutgången vid varje misslyckad anslutning (fynd 13 och 14)
+
+**Filer:** `desktop/src/platform/linux/sink.rs`, `desktop/src/platform/linux/pw.rs`, test i `desktop/tests/linux_route.rs`.
+
+**Gränssnitt:** `fn fail_connect(&mut self, route_id: Uuid)` i `SinkOwner`. `Cmd::FailNextConnects(u32)`, `#[doc(hidden)]`, används bara av tester.
+
+- [ ] **Test** `two_failed_connects_give_the_default_back`: ta över standardutgången och låt två anslutningar misslyckas. Inom 1 s ska användarens egen standardutgång vara vald och journalen vara tömd.
+- [ ] **Test** `a_successful_retry_keeps_our_sink`: ett misslyckande följt av en lyckad anslutning. AudioCurve ska fortfarande vara standard efter 1 s.
+- [ ] **Ändring:** `fail_connect` nollställer `out`, `out_target` och `playing_to`, sätter `release_at = now + RELEASE_GRACE` om sinken finns och skickar `RenderFailed`. Använd den när `create_out` misslyckas och när `handoff.push` misslyckas. I det senare fallet skapas ingen utström.
+
+**Avgränsning:** rapporten vill också upptäcka uteblivna anrop på en aktiv länk. Det ingår inte. PipeWire slutar legitimt anropa när en nod vilar, så en sådan kontroll riskerar onödiga ombyggnader. Ta upp det igen om felet observeras.
+
+### 3.2 Behåll volymkopian medan PipeWire är nere (fynd 12)
+
+**Filer:** `desktop/src/platform/mod.rs`, `platform/linux/{pw,volume}.rs`, `platform/fake.rs`, `desktop/src/model/{app,hearing}.rs`, test i `desktop/tests/hearing_session.rs` och `desktop/tests/linux_volume.rs`.
+
+**Gränssnitt:** `Volume::is_ready(&self) -> bool`, standardvärde `true`. `FakeControl::set_volume_ready(bool)`.
+
+- [ ] **Test** `an_outage_does_not_use_up_restore_attempts`: avsluta testet med `set_volume_ready(false)` och gå fram 16 s. Kopian ska finnas kvar med `failed_attempts == 0`. Efter `set_volume_ready(true)` ska `restore:airpods` komma inom 2 s.
+- [ ] **Test i VM** `volume_survives_a_15_second_outage`: stoppa PipeWire i 15 s på en virtuell utgång. Originalvolymen ska vara tillbaka efteråt.
+- [ ] **Ändring:** `restore_pending_volumes` och `HearingSession::restore_volume` lämnar kopian orörd när `is_ready` är `false`. På Linux är den `false` från att anslutningen bryts tills den nya sessionens graf är läst.
+
+---
+
+## Etapp 4. Audio Unit
+
+### 4.1 Testkörning för AU:n
+
+I dag saknar `AU/` egna tester. Granskningen kunde ändå köra AU:n i ett fristående program mot en tillfällig profilmapp.
+
+**Filer:** ny `AU/Tests/main.swift`, `Makefile`, `project.yml` (uteslut `AU/Tests`), `AU/AudioCurveAudioUnit.swift`.
+
+**Gränssnitt:** `AudioCurveAudioUnit.storeFactory: () -> ProfileStore`, statisk, standardvärde `ProfileStore.standard`. `make test-au` bygger `AU/*.swift`, `AU/UI/*.swift` och testfilen till ett program och kör det. `make test` anropar `test-au` på macOS.
+
+- [ ] **Test:** programmet skapar AU:n mot en tillfällig mapp, renderar 60 block om 512 sampel och kontrollerar att en direkt skrivning av Output gain till −24 dB ger −24 ± 0,1 dB. Avslutar med kod 1 vid fel.
+
+### 4.2 Rätt källprofil efter återställning (fynd 3)
+
+**Filer:** `Packages/AudioCurveCore/Sources/AudioCurveCore/PluginState.swift`, `AU/AudioCurveAudioUnit.swift`, test i `PluginStateTests.swift` och `AU/Tests/main.swift`.
+
+**Gränssnitt:** `PluginState.sourceID: UUID?`, versionen är fortfarande 1. `PluginState.resolve(host: PluginState, current: WorkingCopy?, exists: (UUID) -> Bool) -> WorkingCopy?`.
+
+- [ ] **Test** i `PluginStateTests`: värdprofil med känt ID behåller ID:t, värdprofil med okänt eller saknat ID ger `sourceID == nil`, tomt värdtillstånd behåller både profil och ID, och JSON utan `sourceID` går att avkoda.
+- [ ] **Test** i AU-programmet: A är arbetskopia. Återställ profil B med `leftTrimDB[3] = 15` utan ID, före och efter att editorn öppnats. `save()` ska returnera `false`, så att gränssnittet frågar efter namn, och A på disk ska vara oförändrad.
+- [ ] **Ändring:** `fullState` skriver `sourceID`. Återställningen sätter `sourceID` före `profile` på huvudkön, eftersom editorn läser ID:t när profilen ändras.
+
+### 4.3 Ta bort den oanvända värdkanalen (fynd 18)
+
+**Filer:** ta bort `PluginChannel.swift` och `PluginChannelTests.swift`. Ändra `AU/AudioCurveAudioUnit.swift` och `AU/PluginViewModel.swift`.
+
+Kanalen fanns för den gamla Swift-appen. I repot används den bara av AU:n själv och testerna.
+
+- [ ] **Test** i AU-programmet: spara två profiler och ladda en. Varken `fullState` eller `fullStateForDocument` får innehålla den andra profilens namn eller UUID, eller något enhets-ID.
+- [ ] **Ändring:** ta bort `channelStatus`, `statusSnapshot`, `run(_:)` och det som bara nås när `isAppInstance` är sant. Gamla sessioner som innehåller nyckeln ska fortfarande gå att öppna.
+
+### 4.4 Schemalagda parameterändringar (fynd 17)
+
+**Filer:** `AU/AudioCurveAudioUnit.swift`, ny `AU/ParameterEventQueue.swift`, test i `AU/Tests/main.swift`.
+
+**Rekommendation:** låt renderblocket lägga händelserna i en låsfri kö som töms på huvudkön, samma väg som en direkt skrivning. Slutvärdet blir rätt i vanliga värdar, men tidpunkten är inte exakt på samplet, och vid offlinerendering kan ändringen komma för sent. Exakt tid kräver att nivåparametrarna kan ändras från ljudtråden i kärnan. Det arbetet är större, och AU:n ska ändå flyttas till Rust med nih-plug. Välj den större lösningen nu bara om AU:n används med automation eller offlinerendering i en DAW.
+
+- [ ] **Test:** skicka −24 dB som omedelbar händelse, som händelse vid sampel 5 248 och som ramp. När huvudkön har tömts och ytterligare 0,5 s renderats ska nivån vara −24 ± 0,1 dB och parametern visa −24.
+- [ ] **Ändring:** kön är förallokerad med 256 platser. En ramp går till sitt slutvärde. Är kön full behålls det senaste värdet per parameter.
+
+### 4.5 Diagram efter verklig inställning (fynd 25)
+
+**Filer:** `core/src/fitting.rs`, `desktop/src/ui/gain.rs`, `FittingRule.swift`, `AU/PluginViewModel.swift`, test i `core/tests/fitting_rule.rs`, `desktop/tests/ui_plots.rs` och `FittingRuleTests.swift`.
+
+**Gränssnitt:** `fitting::effective(b: [BandFitting; BAND_COUNT], compression: bool) -> [BandFitting; BAND_COUNT]`. I Swift `FittingRule.effective(_:compression:)`.
+
+- [ ] **Test:** 60 dB HL vid 1 kHz, Speech, Strength 100 %. Med kompression av ska diagrammet visa 15 dB för både svagt och starkt ljud, med kompression på 36 och 15 dB. Värdena ska vara desamma som i `Params`.
+- [ ] **Ändring:** `params` och båda diagrammen använder `effective`.
+
+---
+
+## Etapp 5. Tillförlitlighet i appen
+
+### 5.1 Räkna bara toner som har spelats (fynd 10 och 11)
+
+**Filer:** `desktop/src/platform/mod.rs`, `platform/macos/{hal,tone}.rs`, `platform/linux/tone.rs`, `platform/fake.rs`, `desktop/src/model/hearing.rs`, test i `desktop/tests/hearing_session.rs` och `desktop/tests/macos_tone.rs`.
+
+**Gränssnitt:**
+- `TestTone::tones_rendered(&self) -> u64`: antal toner, inklusive tysta kontroller, som ljudtråden spelat klart.
+- `TestTone::start` returnerar `Ok` först efter det första ljudanropet, annars `Err` efter 2 s.
+- `hal::usable_channels(buffers: &[u32]) -> u32`.
+- `FakeControl::stall_tones(bool)`.
+
+- [ ] **Test** `a_tone_that_never_rendered_is_not_a_miss`: `stall_tones(true)` och 5 s framåt. Testet ska stoppa med `GeneratorStopped`, volymen återställas och ingen ny nivå begäras.
+- [ ] **Test** `usable_channels`: `[1]` ger 1, `[2]` ger 2, `[1, 1]` ger 2. En enhet med färre än 2 kanaler ger `Err` från `start`, alltså före volymhöjningen.
+- [ ] **Ändring:** svarsfönstret öppnas när `tones_rendered` ökat. Har det inte skett 1 s efter tonens beräknade slut stoppas testet. På Linux räknas bara `Streaming` som spelande. macOS lyssnar även på `kAudioDevicePropertyStreamConfiguration`.
+- [ ] **Kontroll på hårdvara:** AirPods, eftersom Bluetooth kan starta långsamt. Avgör om 2 s räcker. Kontrollera också hur en monoutgång beter sig på Linux.
+
+### 5.2 På ska alltid försöka igen (fynd 28)
+
+**Filer:** `core/src/route/controller.rs`, `desktop/src/model/app.rs`, test i `desktop/tests/app_model.rs`.
+
+**Gränssnitt:** `RouteController::is_plugin_latched(&self) -> bool`.
+
+- [ ] **Test** `turning_on_retries_a_failed_engine_however_slowly`: två fel, Av, vänta 201 ms, På. Tillståndet ska vara `Running` inom 500 ms. Utan omkoppling får inget nytt försök göras på 30 s.
+- [ ] **Ändring:** `set_enabled(true)` kontrollerar spärren i stället för det synliga tillståndet.
+
+### 5.3 Auto level kräver färska värden (fynd 16)
+
+**Bygger på:** 1.1.
+
+**Filer:** `desktop/src/engine.rs`, `desktop/src/model/{auto_level,app}.rs`, test i `desktop/tests/auto_level_restore.rs`.
+
+**Gränssnitt:** `Engine::frames_processed(&self) -> u64`, en `AtomicU64` som ökas i `process`.
+
+- [ ] **Test** `auto_level_needs_a_running_route`: ljudvägen av, starta mätningen och gå fram 4 s. Förstärkningen ska vara kvar på −20 och läget `Idle`.
+- [ ] **Test** `auto_level_stops_when_the_output_or_settings_change`: byt utgång, profil respektive Input level efter 1 s. Förstärkningen ska vara oförändrad.
+- [ ] **Ändring:** en mätpunkt räknas bara om `frames_processed` ökat. Mätningen avbryts efter 500 ms utan nya sampel, eller om motorn, profilen eller nivåerna ändras.
+
+### 5.4 Visa misslyckade sparningar och rensa döda val (fynd 20 och 34)
+
+**Filer:** `core/src/store/mod.rs`, `desktop/src/model/{app,hearing}.rs`, `desktop/src/ui/{profile_menu,hearing_test}.rs`, test i `desktop/tests/app_model.rs`, `menu_model.rs` och `hearing_session.rs`.
+
+**Gränssnitt:** `save_assignments` och `save_active_outputs` returnerar `Result<(), StoreError>`. `AppModel::delete_profile(&mut self, id: Uuid)`. `Phase::AssignFailed`.
+
+- [ ] **Test** `a_failed_assignment_is_reported_and_not_kept`: skapa en katalog som heter `assignments.json` och tilldela. `m.assignments` ska vara oförändrad och `editor.error` satt.
+- [ ] **Test** `a_measured_profile_can_be_assigned_again`: samma fel vid sparning av hörseltestet ger `AssignFailed`. Efter att katalogen tagits bort och Retry valts finns exakt en ny profil, och den är tilldelad.
+- [ ] **Test** `deleting_an_assigned_profile_checks_the_dash`: exakt ett val är ikryssat, `—`, både direkt och efter omstart. Utgångens nivåer finns kvar.
+- [ ] **Ändring:** gränssnittet tar bort profiler via `delete_profile`, som även rensar tilldelningarna. Tilldelningar rensas också vid inläsning. Om nivåerna inte kan sparas behålls de i minnet, felet visas en gång och sparningen försöks igen.
+
+### 5.5 Kopiera profiler med långa namn (fynd 29 och 29b)
+
+**Filer:** `core/src/store/{mod,names}.rs`, `ProfileStore.swift`, test i `core/tests/profile_store.rs` och `ProfileStoreTests.swift`.
+
+- [ ] **Test:** namn med 54, 55, 56 och 60 tecken kopieras två gånger. Alla fyra namn ska vara unika, högst 60 tecken och sluta med ` copy` respektive ` copy 2`. Lägg till ett fall där `copy_name` sätter texten före namnet.
+- [ ] **Ändring:** är kandidaten längre än 60 tecken kortas basnamnet med överskottet och kandidaten skapas på nytt, före kontrollen av upptagna namn.
+
+---
+
+## Etapp 6. DSP
+
+### 6.1 Skydd per sampel (fynd 1 och 21)
+
+**Filer:** `dsp/src/kernel.rs`, `dsp/src/limiter.rs`, test i `dsp/tests/sample_rates.rs` och `dsp/tests/kernel.rs`.
+
+**Gränssnitt:** `Limiter::process_protected(&mut self, l, r, ceiling_dbfs: f64, link: &[f32], protect: &[bool])`, `pub(crate)`.
+
+- [ ] **Test** `the_ceiling_holds_to_the_last_mixed_sample`: impuls 0,95 vid `round(0,050·fs) − 2 − round(0,003·fs)`, taket −20 dBFS. Alla fem samplingsfrekvenser, blockstorlekarna 128, 240, 480, 512, 600, 800 och 10 ms, både `active = 0` och bypass. Utvärdet ska vara högst 0,1.
+- [ ] **Test** `starting_in_bypass_is_transparent_at_every_block_size`: impuls 0,85 vid sampel 10, block 64–4 096, även efter `reset`. Sampel 410 ska vara 0,85.
+- [ ] **Ändring:**
+  - `Activity::mix` fyller en förallokerad `Vec<bool>`. Ett sampel är skyddat när `active` är sant, när `k > 0` och under ytterligare `round(0,003·fs)` sampel efter övertoningen. Förlängningen gör att allt ljud som kommit in under de 50 ms går ut under taket.
+  - Limitern fördröjer flaggan `TP_DELAY` sampel och väljer både klippnivå och `c_guard`/`k0` efter den fördröjda flaggan.
+  - `reset` nollställer båda. `fully_dry` ersätts.
+
+Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester är gröna. Utan förlängningen faller `ceiling_holds_through_the_fade_to_inactive` med −19,8 dBFS. Kör `cargo test --release --test bench -- --ignored` före och efter, eftersom beslutet nu tas per sampel.
+
+### 6.2 Rätt mätare (fynd 22 och 30)
+
+**Bygger på:** 6.1.
+
+**Filer:** `dsp/src/kernel.rs`, `dsp/src/meters.rs`, test i `dsp/tests/meters.rs`.
+
+- [ ] **Test** `safety_is_zero_in_bypass`: sinus 1 kHz med amplitud 0,85 i 3 s i bypass, taket −20. Reduktionen ska vara under 0,1 dB i båda öronen.
+- [ ] **Test** `reset_clears_the_level_meters`: 5 000 sampel på 0,4, `reset`, 512 nollor. Mätarna ska visa samma värden som en ny kärna.
+- [ ] **Ändring:** bandens reduktion räknas bara med när något sampel i blocket är skyddat. Limiterns egen reduktion räknas alltid, eftersom den påverkar utsignalen medan den släpper. `reset` nollställer `in_meter` och `out_meter`.
+
+### 6.3 Säkert gränssnitt för parameterbufferten (fynd 19)
+
+**Filer:** `dsp/src/triple.rs`, `dsp/src/kernel.rs`, test i `dsp/tests/triple.rs`.
+
+- [ ] **Test** `concurrent_set_params_never_tears`: två trådar anropar `Handle::set_params` med var sitt block medan en tredje kör `process`. Varje läst block ska vara ett av de två.
+- [ ] **Ändring:** `TripleBuffer::read` och `write` blir `unsafe fn` med dokumenterat kontrakt. `Handle` får `writer: Mutex<()>`, som `set_params` håller. Ljudtråden tar aldrig låset.
+
+---
+
+## Etapp 7. Gränssnitt, bygge och dokumentation
+
+### 7.1 Resultatvyn får plats (fynd 27)
+
+**Filer:** `desktop/src/ui/hearing_test.rs`, test i `desktop/tests/ui_hearing_settings.rs`.
+
+- [ ] **Test** `save_and_discard_stay_visible`: 720×750, manuell volym, alla 8 varningar, alla språk, både `Done` och `SaveFailed`. Knapparnas nederkant ska vara högst 750.
+- [ ] **Ändring:** diagram och varningar läggs i en `ScrollArea`. Namnfältet och knapparna ligger fast under den.
+
+### 7.2 Slå på från fönstret och visa Bypass (fynd 26 och 31)
+
+**Filer:** `desktop/src/ui/main_window.rs`, `desktop/src/model/{status,menu}.rs`, test i `desktop/tests/ui_main_window.rs` och `menu_model.rs`.
+
+**Gränssnitt:** `tray_icon_for(route, enabled, testing, bypass)`.
+
+- [ ] **Test** `the_window_can_turn_audiocurve_on`: sparat Av och `set_tray_available(false)`. Kryssrutan **AudioCurve on** syns i fönstret, slår på behandlingen, och valet finns kvar efter omstart.
+- [ ] **Test** `bypass_is_not_shown_as_active`: körande ljudväg med bypass ger texten `Bypass – AirPods Pro`, `Tone::Neutral` och ikonen `Inactive`.
+- [ ] **Ändring:** kryssrutan visas bara när AudioCurve är av och använder den befintliga texten. `Bypass – %@` är en ny text.
+
+### 7.3 Rätt version i hörseltestet (fynd 32)
+
+**Filer:** `desktop/build.rs`, `desktop/src/lib.rs`, `desktop/src/model/hearing.rs`, `Makefile`, `scripts/package-linux.sh`, `scripts/check-bundle.sh`.
+
+**Gränssnitt:** `audiocurve_app::VERSION: &str`, från miljövariabeln `AUDIOCURVE_VERSION` vid bygget, annars `"dev"`.
+
+- [ ] **Test:** `AUDIOCURVE_VERSION=9.9.9 cargo test --test hearing_session` med ett test som jämför `record.app_version` med `VERSION`. `audiocurve --version` skriver ut versionen, och `check-bundle.sh` jämför den med `CFBundleShortVersionString`.
+- [ ] **Ändring:** `build.rs` skriver `cargo:rerun-if-env-changed=AUDIOCURVE_VERSION`. Makefile och Linuxskriptet skickar med versionen till `cargo build`.
+
+### 7.4 Versionsbyte bygger om paketet (fynd 33)
+
+**Bygger på:** 7.3.
+
+**Filer:** `Makefile`.
+
+- [ ] **Test:** kör `make release ARCHS=arm64` och sedan samma kommando med `MARKETING_VERSION=123.456.789`. `plutil -extract CFBundleShortVersionString raw` på app och tillägg ska ge `123.456.789`. En tredje körning utan ändring bygger inte om.
+- [ ] **Ändring:** en fil i `$(BUILD_DIR)` innehåller version, byggnummer och `ARCHS` och skrivs om bara när innehållet ändras. `$(STAMP)` och appens binär beror på den.
+
+### 7.5 Dokumentation (fynd 23, 24 och 35)
+
+**Filer:** `README.md`, `desktop/README.md`.
+
+- [ ] README: appen och AU:n har skilda profiler. Hörseltestet och varningen för dubbel behandling ser bara andra instanser av appen, inte AU:n. Ändra raderna under **Hearing test** och **Other audio apps**.
+- [ ] README: ta bort "There is no download for Linux yet" och hänvisa till avsnittet Download. Version 2.2.0 har publicerats med .deb, .rpm och AppImage.
+- [ ] `desktop/README.md`: `cargo run` på macOS använder riktiga ljudenheter och din riktiga profilmapp, och kör migreringen. Hänvisa till testerna och `cargo run --example screenshots` för arbete utan riktig enhet.
+
+---
+
+## Kontroll före släpp
+
+- [ ] `make test` på macOS och `cargo test` på Linux.
+- [ ] `AUDIOCURVE_HW_TESTS=1` på macOS med AirPods, och i Ubuntu- och Fedora-maskinerna.
+- [ ] Lyssna på AirPods: utgångsbyte åt båda håll, start av hörseltestet medan musik nyss pausats, tystning mitt i en ton.
+- [ ] AU:n i en extern värd: spara, stäng och öppna en session, och kör automation av Output level.
+- [ ] Skriv **Status: implementerat** med avvikelser under varje uppgift, som i planen från den 28 november.
