@@ -192,6 +192,46 @@ fn retry_succeeds() {
     assert_eq!(h.c.state(), &running("airpods"));
 }
 
+/// The build on AirPods failed. The inputs change to `i` 50 ms before the retry is due, so the
+/// retry's time passes before the change is applied. What is built from then on, and the state.
+fn change_inputs_before_a_retry(i: RouteInputs) -> (Vec<String>, T) {
+    let mut h = Harness::new();
+    h.failures_left.set(1);
+    h.set(inputs("airpods"));
+    h.fire();
+    h.log.borrow_mut().clear();
+    let retry_at = h.c.next_deadline().unwrap();
+    h.clock = retry_at - Duration::from_millis(50);
+    h.set(i);
+    h.clock = retry_at;
+    let e = h.c.tick(h.clock);
+    h.take(e);
+    assert!(h.log().is_empty(), "the retry ran on the old inputs");
+    h.fire();
+    (h.log(), h.c.state().clone())
+}
+
+#[test]
+fn turning_off_drops_a_pending_retry() {
+    let off = RouteInputs { enabled: false, ..inputs("airpods") };
+    assert_eq!(change_inputs_before_a_retry(off), (vec![], T::Off));
+}
+
+#[test]
+fn a_hearing_test_drops_a_pending_retry() {
+    let testing = RouteInputs { testing: true, ..inputs("airpods") };
+    let (log, state) = change_inputs_before_a_retry(testing);
+    assert!(log.is_empty());
+    assert_eq!(state, T::Paused { device_uid: "airpods".into() });
+}
+
+#[test]
+fn another_output_drops_a_pending_retry_and_is_built_itself() {
+    let (log, state) = change_inputs_before_a_retry(inputs("spk"));
+    assert_eq!(log, ["build:spk"]);
+    assert_eq!(state, running("spk"));
+}
+
 #[test]
 fn plugin_death_tears_down_immediately_and_reloads() {
     let mut h = Harness::running();

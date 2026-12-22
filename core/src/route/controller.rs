@@ -203,6 +203,8 @@ impl RouteController {
     }
 
     fn schedule_apply(&mut self, now: Instant) {
+        // A retry due before the apply would build for the old inputs. The apply builds anew.
+        self.retry = None;
         if self.apply_at.is_none() && !self.is_shut_down {
             self.apply_at = Some(now + Self::COALESCE);
         }
