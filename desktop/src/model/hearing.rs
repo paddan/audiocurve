@@ -544,7 +544,7 @@ impl HearingSession {
             left: result.left.clone(),
             right: result.right.clone(),
             flags: result.flags.clone(),
-            app_version: env!("CARGO_PKG_VERSION").into(),
+            app_version: crate::VERSION.into(),
         };
         let trimmed = name.trim();
         let name = if trimmed.is_empty() {

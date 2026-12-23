@@ -89,8 +89,8 @@ pub trait System {
     fn app_name(&self, bundle_id: &str) -> String;
 }
 
-/// The menu bar ear (Swift `MenuBarIcon`): filled while processing, outline when paused or
-/// starting, crossed out when off or failed.
+/// The menu bar ear (Swift `MenuBarIcon`): filled while processing, outline when paused, in
+/// Bypass or starting, crossed out when off or failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayIconState {
     Active,

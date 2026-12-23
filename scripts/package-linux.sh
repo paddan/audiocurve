@@ -24,7 +24,7 @@ OUT=$ROOT/build/linux
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-(cd desktop && cargo build --release --locked)
+(cd desktop && AUDIOCURVE_VERSION="$VERSION" cargo build --release --locked)
 
 (cd desktop && cargo deb --no-build --deb-version "$PKG_VERSION" --output "$OUT/audiocurve_${PKG_VERSION}_${DEB_ARCH}.deb")
 (cd desktop && cargo generate-rpm --set-metadata "version = \"$PKG_VERSION\"" --output "$OUT/audiocurve-${PKG_VERSION}-1.${ARCH}.rpm")

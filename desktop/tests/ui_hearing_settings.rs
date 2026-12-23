@@ -1,18 +1,19 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
-use audiocurve_app::i18n::{self, Lang, formatted_date, formatted_date_time};
+use audiocurve_app::i18n::{self, Lang, formatted_date, formatted_date_time, tr, trf};
 use audiocurve_app::model::app::{AppModel, Launch};
 use audiocurve_app::model::hearing::Phase;
 use audiocurve_app::platform::PlatformEvent;
 use audiocurve_app::platform::fake::{FakeControl, fake};
-use audiocurve_app::ui::{hearing_test, settings, theme};
-use audiocurve_core::hearing_test::TestCalibration;
+use audiocurve_app::ui::{hearing_test, main_window, settings, theme};
+use audiocurve_core::hearing_test::{Presentation, TestWarning};
 use audiocurve_core::heartbeat::InstanceHeartbeat;
 use audiocurve_core::outputs::OutputDevice;
+use audiocurve_core::profile::Ear;
 use audiocurve_core::store::ProfileStore;
 use chrono::TimeZone;
-use egui::Vec2;
+use egui::{Pos2, Rect, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -91,6 +92,15 @@ fn until_tone(m: &mut AppModel, f: &mut Fixture) {
 
 /// Runs the whole test with a listener that hears everything at or above 35 dB HL.
 fn run_to_done(m: &mut AppModel, f: &mut Fixture) {
+    run_with_listener(m, f, |p| p.level_dbfs.is_some() && p.level_hl >= 35.0);
+}
+
+/// Runs the whole test; `hears` answers each presentation, the silent ones too.
+fn run_with_listener(
+    m: &mut AppModel,
+    f: &mut Fixture,
+    mut hears: impl FnMut(&Presentation) -> bool,
+) {
     m.hearing_start(f.t);
     let mut seen = f.control.tone_log().len();
     for _ in 0..100_000 {
@@ -100,18 +110,11 @@ fn run_to_done(m: &mut AppModel, f: &mut Fixture) {
         f.t = m.next_deadline().unwrap().max(f.t);
         m.tick(f.t);
         let log = f.control.tone_log();
-        for e in &log[seen..] {
-            let Some(rest) = e.strip_prefix("play:") else {
-                continue;
-            };
-            let parts: Vec<&str> = rest.split(':').collect();
-            let (Ok(hz), Ok(dbfs)) = (parts[1].parse::<f64>(), parts[2].parse::<f64>()) else {
-                continue;
-            };
-            let cal = TestCalibration::nominal(m.hearing().unwrap().transducer());
-            if cal.hl_from_dbfs(dbfs, hz) >= 35.0 - 1e-6 {
-                m.hearing_respond(f.t);
-            }
+        if log[seen..].iter().any(|e| e.starts_with("play:"))
+            && let Phase::Running(p) = phase(m)
+            && hears(&p)
+        {
+            m.hearing_respond(f.t);
         }
         seen = log.len();
     }
@@ -319,6 +322,120 @@ fn a_failed_assignment_offers_a_retry_and_leaves_the_saved_name() {
     h.run();
     assert!(h.state_mut().hearing().is_none());
     assert_eq!(f.store.list().len(), 1);
+}
+
+/// A listener that earns every warning for both ears: presses at silent presentations, hears
+/// nothing at three frequencies, hears three others only on the way down, gives another 1 kHz
+/// threshold at the retest and hears 2 kHz much worse in the left ear.
+fn listener_with_every_warning() -> impl FnMut(&Presentation) -> bool {
+    let mut previous: Option<(usize, f64)> = None;
+    move |p| {
+        if p.level_dbfs.is_none() {
+            return true;
+        }
+        let going_down = previous.is_none_or(|(i, hl)| i != p.index || p.level_hl < hl);
+        previous = Some((p.index, p.level_hl));
+        match p.frequency_hz as i64 {
+            125 | 250 | 8000 => false,
+            500 | 750 | 6000 => going_down,
+            1000 => p.level_hl >= if p.index % 12 == 1 { 20.0 } else { 40.0 },
+            2000 if p.ear == Ear::Left => p.level_hl >= 60.0,
+            _ => p.level_hl >= 10.0,
+        }
+    }
+}
+
+/// The main window at its smallest size.
+fn main_window_harness(m: AppModel) -> Harness<'static, AppModel> {
+    let mut h = Harness::builder()
+        .with_size(Vec2::from(main_window::MIN_WINDOW_SIZE))
+        .with_theme(egui::Theme::Light)
+        .with_context_setup(theme::apply)
+        .build_ui_state(
+            |ui, m: &mut AppModel| main_window::show(ui, m, Instant::now()),
+            m,
+        );
+    h.run();
+    h
+}
+
+/// The results in the smallest window, with every warning, a long output name and a volume the
+/// user turned up by hand: the name and the buttons are in view as they are, the warnings by
+/// scrolling.
+#[test]
+fn save_and_discard_stay_visible() {
+    const OUTPUT: &str = "Sony WH-1000XM5 Bluetooth Headphones";
+    let view = Rect::from_min_size(Pos2::ZERO, Vec2::from(main_window::MIN_WINDOW_SIZE));
+    let mut outside = Vec::new();
+    let mut check = |h: &mut Harness<AppModel>, state: &str, buttons: [&str; 2]| {
+        h.run();
+        let case = format!("{:?}, {state}", i18n::lang());
+        let (name, assign) = (tr("Name"), trf("Use on %@", &[OUTPUT]));
+        for label in [&name, &assign, &tr(buttons[0]), &tr(buttons[1])] {
+            let r = h.get_by_label(label).rect();
+            if !view.contains_rect(r) {
+                outside.push(format!("{case}, {label}: {r:?}"));
+            }
+        }
+        // The last warning can be brought into view above the form.
+        let last =
+            tr("The worse ear may be underestimated. An audiologist can measure it with masking.");
+        h.get_by_label(&last).scroll_to_me();
+        h.run();
+        let r = h.get_by_label(&last).rect();
+        if !view.contains_rect(r) || r.bottom() > h.get_by_label(&name).rect().top() {
+            outside.push(format!("{case}, last warning: {r:?}"));
+        }
+    };
+    for lang in [
+        Lang::En,
+        Lang::Sv,
+        Lang::Da,
+        Lang::Nb,
+        Lang::Fi,
+        Lang::De,
+        Lang::Fr,
+        Lang::Es,
+    ] {
+        let (mut f, mut m) = model(lang);
+        let headphones = OutputDevice {
+            uid: "headphones".into(),
+            name: OUTPUT.into(),
+        };
+        f.control.set_outputs(vec![headphones], Some("headphones"));
+        f.control.emit(PlatformEvent::OutputsChanged);
+        m.tick(f.t);
+        f.control.set_volume_settable(false);
+        m.open_hearing_test_with_random(Box::new(|| 0.0), f.t);
+        run_with_listener(&mut m, &mut f, listener_with_every_warning());
+        assert!(m.hearing().unwrap().remind_volume_down());
+        let Phase::Done(r) = phase(&mut m) else {
+            unreachable!()
+        };
+        assert_eq!(TestWarning::from_flags(&r.flags).len(), 8);
+        let mut h = main_window_harness(m);
+        check(&mut h, "done", ["Save", "Discard"]);
+
+        // A file where the profiles folder should be makes the save fail.
+        let profiles = f.dir.path().join("profiles");
+        let _ = std::fs::remove_dir_all(&profiles);
+        std::fs::write(&profiles, b"").unwrap();
+        h.state_mut().hearing_save("Name", true);
+        assert_eq!(phase(h.state_mut()), Phase::SaveFailed);
+        check(&mut h, "save failed", ["Retry", "Discard"]);
+
+        // A folder where the assignments file should be makes only the assignment fail.
+        std::fs::remove_file(&profiles).unwrap();
+        std::fs::create_dir(f.dir.path().join("assignments.json")).unwrap();
+        h.state_mut().hearing_save("Name", true);
+        assert_eq!(phase(h.state_mut()), Phase::AssignFailed);
+        check(&mut h, "assign failed", ["Retry", "Close"]);
+    }
+    assert!(
+        outside.is_empty(),
+        "outside the window:\n{}",
+        outside.join("\n")
+    );
 }
 
 #[test]

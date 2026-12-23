@@ -10,8 +10,8 @@ use audiocurve_core::hearing_test::{
 use audiocurve_core::profile::Ear;
 use egui::{
     Align, Align2, Button, Color32, Event, FontId, Id, Key, Label, Layout, ProgressBar, Rect,
-    Response, RichText, Role, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, WidgetInfo, pos2,
-    vec2,
+    Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
 };
 
 use crate::i18n::{self, Lang, tr, trf};
@@ -25,6 +25,8 @@ const SECTION_SPACING: f32 = 14.0;
 const EAR_SIZE: f32 = 170.0;
 const EAR_SPACING: f32 = 96.0;
 const PULSE_PERIOD_S: f64 = 1.2;
+/// The save form's height in the first frame, before it has been measured.
+const FORM_HEIGHT: f32 = 90.0;
 
 /// What the screens show of the session, read once per frame.
 struct View {
@@ -446,15 +448,35 @@ fn result(
             legend_entry(ui, Ear::Right);
         });
     });
-    audiogram::show_read_only(ui, &r.audiogram(Ear::Left), &r.audiogram(Ear::Right), 300.0);
 
     let mut warnings = Vec::new();
     if v.remind_volume_down {
         warnings.push(tr("Turn the volume back down now."));
     }
     warnings.extend(TestWarning::from_flags(&r.flags).iter().map(warning_text));
-    warning_list(ui, &warnings);
+    // The chart and the warnings scroll when the window is too short for them, so the form below
+    // is always in view.
+    let height_id = form_id.with("height");
+    let form_height = ui
+        .data(|d| d.get_temp::<f32>(height_id))
+        .unwrap_or(FORM_HEIGHT);
+    let gap = ui.spacing().item_spacing.y;
+    ScrollArea::vertical()
+        .max_height((ui.available_height() - gap - form_height).max(0.0))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            audiogram::show_read_only(ui, &r.audiogram(Ear::Left), &r.audiogram(Ear::Right), 300.0);
+            warning_list(ui, &warnings);
+        });
+    let form = ui.scope(|ui| save_form(ui, m, v, form_id, now)).response;
+    if (form.rect.height() - form_height).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(height_id, form.rect.height()));
+        ui.ctx().request_discard("the save form's height");
+    }
+}
 
+/// The hint, the name and "Use on", and the buttons, under what they did not manage to save.
+fn save_form(ui: &mut Ui, m: &mut AppModel, v: &View, form_id: Id, now: Instant) {
     let c = secondary(ui.visuals());
     ui.label(
         RichText::new(tr(
@@ -483,14 +505,15 @@ fn result(
     });
     ui.data_mut(|d| d.insert_temp(form_id, form.clone()));
 
+    let failed = assign_failed || v.phase == Phase::SaveFailed;
+    // On a line of its own: with a long output name it would push the buttons out of the window.
+    if assign_failed {
+        let text = "The profile was saved, but could not be set for %@.";
+        warning(ui, &trf(text, &[&v.device_name]));
+    } else if failed {
+        warning(ui, &tr("The profile could not be saved."));
+    }
     ui.horizontal(|ui| {
-        let failed = assign_failed || v.phase == Phase::SaveFailed;
-        if assign_failed {
-            let text = "The profile was saved, but could not be set for %@.";
-            warning(ui, &trf(text, &[&v.device_name]));
-        } else if failed {
-            warning(ui, &tr("The profile could not be saved."));
-        }
         let save = prominent(ui, &tr(if failed { "Retry" } else { "Save" }), true).clicked();
         let leave = if assign_failed { "Close" } else { "Discard" };
         if ui.button(tr(leave)).clicked() {

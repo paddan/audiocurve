@@ -258,7 +258,12 @@ impl AppModel {
 
     /// Gives the tray the menu, visibility and icon when they changed.
     fn update_tray(&mut self) {
-        let icon = tray_icon_for(self.route_state(), self.settings.enabled, self.testing);
+        let icon = tray_icon_for(
+            self.route_state(),
+            self.settings.enabled,
+            self.testing,
+            self.bypass,
+        );
         if self.tray_icon != Some(icon) {
             self.platform.tray.set_icon(icon);
             self.tray_icon = Some(icon);

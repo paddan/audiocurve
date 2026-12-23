@@ -4,6 +4,8 @@ use std::time::Instant;
 
 use audiocurve_app::model::app::{AppModel, Launch, UiRequest};
 use audiocurve_app::model::menu::{MenuAction, MenuItem, build_menu};
+use audiocurve_app::model::status::{Tone, status_text};
+use audiocurve_app::platform::TrayIconState;
 use audiocurve_app::platform::fake::{FakeControl, fake};
 use audiocurve_core::route::RouteFailure;
 use audiocurve_core::store::ProfileStore;
@@ -107,6 +109,27 @@ fn menu_has_the_sketched_layout() {
             "action Quit AudioCurve",
         ]
     );
+}
+
+#[test]
+fn bypass_is_not_shown_as_active() {
+    let (_d, mut m, c, mut t) = start();
+    settle(&mut m, &mut t);
+    assert_eq!(c.tray_icons().last(), Some(&TrayIconState::Active));
+
+    m.set_bypass(true, t);
+    settle(&mut m, &mut t);
+    assert_eq!(
+        status_text(&m),
+        ("Bypass – AirPods Pro".to_string(), Tone::Neutral)
+    );
+    assert_eq!(shape(&build_menu(&m))[1], "text Bypass – AirPods Pro");
+    assert_eq!(c.tray_icons().last(), Some(&TrayIconState::Inactive));
+
+    m.set_bypass(false, t);
+    settle(&mut m, &mut t);
+    assert_eq!(status_text(&m).1, Tone::Positive);
+    assert_eq!(c.tray_icons().last(), Some(&TrayIconState::Active));
 }
 
 #[test]

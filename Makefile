@@ -146,10 +146,19 @@ $(OBJ_DIR)/%/$(AU_NAME)Tests: $(AU_SRC) $(AU_TESTS) $(OBJ_DIR)/%/AudioCurveCore.
 		-I $(dir $(MODMAP)) -I $(@D) -emit-executable -o $@ $(AU_SRC) $(AU_TESTS) \
 		$(@D)/AudioCurveCore.o $(@D)/shim.o $(@D)/libaudiocurve_dsp.a
 
+# The version numbers and architectures of the last build: the command line can change them
+# (`make release MARKETING_VERSION=...`) without any file changing. Written like SDK_STAMP, but in
+# the next second: make 3.81 compares whole seconds, and the last bundle may be that new.
+BUILD_STAMP := $(OBJ_DIR)/version.txt
+BUILD_ID    := $(MARKETING_VERSION) $(CURRENT_PROJECT_VERSION) $(ARCHS)
+ifneq ($(BUILD_ID),$(shell cat $(BUILD_STAMP) 2>/dev/null))
+$(shell mkdir -p $(OBJ_DIR) && sleep 1 && echo '$(BUILD_ID)' > $(BUILD_STAMP))
+endif
+
 # The app: the Rust binary `audiocurve` from desktop/, under the bundle's executable name.
-$(OBJ_DIR)/%/$(APP_NAME): $(APP_SRC)
+$(OBJ_DIR)/%/$(APP_NAME): $(APP_SRC) $(BUILD_STAMP)
 	$(call rust_toolchain,$*)
-	cd desktop && "$(CARGO)" build --release --locked --target $(call rust_triple,$*)
+	cd desktop && AUDIOCURVE_VERSION="$(MARKETING_VERSION)" "$(CARGO)" build --release --locked --target $(call rust_triple,$*)
 	@mkdir -p $(@D)
 	cp desktop/target/$(call rust_triple,$*)/release/audiocurve $@
 
@@ -174,7 +183,7 @@ endef
 
 
 $(STAMP): $(foreach a,$(ARCHS),$(OBJ_DIR)/$(a)/$(AU_NAME) $(OBJ_DIR)/$(a)/$(APP_NAME)) \
-          $(APP_PLIST) AU/Info.plist $(APP_STRINGS) AU/Localizable.xcstrings \
+          $(BUILD_STAMP) $(APP_PLIST) AU/Info.plist $(APP_STRINGS) AU/Localizable.xcstrings \
           scripts/xcstrings2strings.py scripts/infoplist-strings.py project.yml Makefile assets/AppIcon.icns
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources $(APPEX)/Contents/MacOS $(APPEX)/Contents/Resources

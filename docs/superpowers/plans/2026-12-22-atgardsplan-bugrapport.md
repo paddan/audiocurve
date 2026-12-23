@@ -8,7 +8,7 @@
 
 **Teknik:** Rust (`dsp/`, `core/`, `desktop/`), Swift (`AU/`, `Packages/AudioCurveCore`), Make.
 
-**Status** · Granskad mot revision `7440e60` den 22 december 2026. Etapp 1–6 är genomförda, etapp 7 återstår.
+**Status** · Granskad mot revision `7440e60` den 22 december 2026. Alla sju etapper är genomförda. Kvar är kontrollerna före släpp och de nya fynden 36 och 37.
 
 ## Granskningens resultat
 
@@ -39,7 +39,7 @@ Rapporten stämmer. Inget fynd kunde avfärdas, alla 84 kodlänkar pekar rätt o
 - **29b.** Vid 54–56 tecken lyckas första kopian av en profil, men den andra misslyckas. Åtgärdas i 5.5.
 - **35. README säger emot sig själv.** Avsnittet Download beskriver .deb, .rpm och AppImage, men längre ned står "There is no download for Linux yet". Åtgärdas i 7.5.
 - **36. Volymtangenterna når inte enheten när det är tyst (Linux).** Med AudioCurve på och inget ljud som spelas rapporterar PipeWire 1.4.2 ingen volym för AudioCurves sink, och `wpctl set-volume` ändrar inte enheten. När ljud spelas fungerar det. Därför faller `volume_keys_on_audiocurve_reach_the_device_and_the_input_stays_at_unity`, även på koden före etapp 3. Orsaken är inte utredd och andra PipeWire-versioner är inte provade. Inte åtgärdat.
-- **37. AU:n och appen skriver över varandras tilldelningar.** AU:n läser `assignments.json` bara när den skapas, och appen bara vid start och utgångsbyte. Båda skriver sedan hela filen från sin egen kopia, så den andras tilldelningar försvinner. Återskapat åt båda hållen: efter en tilldelning i AU:n var appens tilldelning till en annan utgång borta, och efter en nivåändring i appen var AU:ns borta. Fanns före etapp 4. Inte åtgärdat.
+- **37. AU:n och appen skriver över varandras tilldelningar.** AU:n läser `assignments.json` bara när den skapas, och appen bara vid start och utgångsbyte. Båda skriver sedan hela filen från sin egen kopia, så den andras tilldelningar försvinner. Återskapat åt båda hållen: efter en tilldelning i AU:n var appens tilldelning till en annan utgång borta, och efter en nivåändring i appen var AU:ns borta. Fanns före etapp 4. Inte åtgärdat. **Preciserat i etapp 7:** det kräver att båda använder samma mapp. I bruk gör de inte det: AU:n sparar i sin sandlåda (`~/Library/Containers/se.lindefors.audiocurve.AudioCurveAU`) och appen i `~/Library/Application Support/audiocurve`. Flera AU-instanser delar däremot sandlådan och läser filen bara när de skapas, så enligt koden kan de skriva över varandra. Det är inte provat.
 
 ## Gemensamma villkor
 
@@ -371,8 +371,10 @@ Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester �
 
 **Filer:** `desktop/src/ui/hearing_test.rs`, test i `desktop/tests/ui_hearing_settings.rs`.
 
-- [ ] **Test** `save_and_discard_stay_visible`: 720×750, manuell volym, alla 8 varningar, alla språk, både `Done` och `SaveFailed`. Knapparnas nederkant ska vara högst 750.
-- [ ] **Ändring:** diagram och varningar läggs i en `ScrollArea`. Namnfältet och knapparna ligger fast under den.
+- [x] **Test** `save_and_discard_stay_visible`: 720×750, manuell volym, alla 8 varningar, alla språk, både `Done` och `SaveFailed`. Knapparnas nederkant ska vara högst 750.
+- [x] **Ändring:** diagram och varningar läggs i en `ScrollArea`. Namnfältet och knapparna ligger fast under den.
+
+**Status: implementerat.** Testet prövar också `AssignFailed` och ett långt utgångsnamn. Där hamnade knappen Stäng utanför fönstrets högerkant på finska och franska, så felraden ligger nu på en egen rad ovanför knapparna. Före ändringen låg knapparnas nederkant på 754 på tyska.
 
 ### 7.2 Slå på från fönstret och visa Bypass (fynd 26 och 31)
 
@@ -380,9 +382,11 @@ Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester �
 
 **Gränssnitt:** `tray_icon_for(route, enabled, testing, bypass)`.
 
-- [ ] **Test** `the_window_can_turn_audiocurve_on`: sparat Av och `set_tray_available(false)`. Kryssrutan **AudioCurve on** syns i fönstret, slår på behandlingen, och valet finns kvar efter omstart.
-- [ ] **Test** `bypass_is_not_shown_as_active`: körande ljudväg med bypass ger texten `Bypass – AirPods Pro`, `Tone::Neutral` och ikonen `Inactive`.
-- [ ] **Ändring:** kryssrutan visas bara när AudioCurve är av och använder den befintliga texten. `Bypass – %@` är en ny text.
+- [x] **Test** `the_window_can_turn_audiocurve_on`: sparat Av och `set_tray_available(false)`. Kryssrutan **AudioCurve on** syns i fönstret, slår på behandlingen, och valet finns kvar efter omstart.
+- [x] **Test** `bypass_is_not_shown_as_active`: körande ljudväg med bypass ger texten `Bypass – AirPods Pro`, `Tone::Neutral` och ikonen `Inactive`.
+- [x] **Ändring:** kryssrutan visas bara när AudioCurve är av och använder den befintliga texten. `Bypass – %@` är en ny text.
+
+**Status: implementerat.** Bypass syns också i menyns statusrad. Kryssrutan finns kvar i fönstret under ett hörseltest, precis som i menyn.
 
 ### 7.3 Rätt version i hörseltestet (fynd 32)
 
@@ -390,8 +394,10 @@ Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester �
 
 **Gränssnitt:** `audiocurve_app::VERSION: &str`, från miljövariabeln `AUDIOCURVE_VERSION` vid bygget, annars `"dev"`.
 
-- [ ] **Test:** `AUDIOCURVE_VERSION=9.9.9 cargo test --test hearing_session` med ett test som jämför `record.app_version` med `VERSION`. `audiocurve --version` skriver ut versionen, och `check-bundle.sh` jämför den med `CFBundleShortVersionString`.
-- [ ] **Ändring:** `build.rs` skriver `cargo:rerun-if-env-changed=AUDIOCURVE_VERSION`. Makefile och Linuxskriptet skickar med versionen till `cargo build`.
+- [x] **Test:** `AUDIOCURVE_VERSION=9.9.9 cargo test --test hearing_session` med ett test som jämför `record.app_version` med `VERSION`. `audiocurve --version` skriver ut versionen, och `check-bundle.sh` jämför den med `CFBundleShortVersionString`.
+- [x] **Ändring:** `build.rs` skriver `cargo:rerun-if-env-changed=AUDIOCURVE_VERSION`. Makefile och Linuxskriptet skickar med versionen till `cargo build`.
+
+**Status: implementerat.** `--version` skriver `AudioCurve <version>` och avslutar innan appen rör ljudet eller profilerna. `check-bundle.sh` letar först efter texten i binären, eftersom en äldre app skulle starta i stället för att svara, och jämför även AU:ns version. Testet i `lifecycle.rs` prövar flaggan utan att starta binären, eftersom en trasig flagga annars skulle starta appen på riktigt. `test-linux-packages.sh` kontrollerar att paketens binär har en version. Linuxskripten är bara kontrollerade med `bash -n`, inte körda.
 
 ### 7.4 Versionsbyte bygger om paketet (fynd 33)
 
@@ -399,16 +405,20 @@ Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester �
 
 **Filer:** `Makefile`.
 
-- [ ] **Test:** kör `make release ARCHS=arm64` och sedan samma kommando med `MARKETING_VERSION=123.456.789`. `plutil -extract CFBundleShortVersionString raw` på app och tillägg ska ge `123.456.789`. En tredje körning utan ändring bygger inte om.
-- [ ] **Ändring:** en fil i `$(BUILD_DIR)` innehåller version, byggnummer och `ARCHS` och skrivs om bara när innehållet ändras. `$(STAMP)` och appens binär beror på den.
+- [x] **Test:** kör `make release ARCHS=arm64` och sedan samma kommando med `MARKETING_VERSION=123.456.789`. `plutil -extract CFBundleShortVersionString raw` på app och tillägg ska ge `123.456.789`. En tredje körning utan ändring bygger inte om.
+- [x] **Ändring:** en fil i `$(BUILD_DIR)` innehåller version, byggnummer och `ARCHS` och skrivs om bara när innehållet ändras. `$(STAMP)` och appens binär beror på den.
+
+**Status: implementerat.** Kontrollerat i en egen byggmapp: ny version och nytt byggnummer bygger om, samma igen bygger inte om, och tillbaka till standardversionen bygger om. Avvikelse: filen skrivs en sekund senare när den ändras. `make` 3.81 på macOS jämför hela sekunder, och utan väntan missades ett versionsbyte direkt efter ett bygge.
 
 ### 7.5 Dokumentation (fynd 23, 24 och 35)
 
 **Filer:** `README.md`, `desktop/README.md`.
 
-- [ ] README: appen och AU:n har skilda profiler. Hörseltestet och varningen för dubbel behandling ser bara andra instanser av appen, inte AU:n. Ändra raderna under **Hearing test** och **Other audio apps**.
-- [ ] README: ta bort "There is no download for Linux yet" och hänvisa till avsnittet Download. Version 2.2.0 har publicerats med .deb, .rpm och AppImage.
-- [ ] `desktop/README.md`: `cargo run` på macOS använder riktiga ljudenheter och din riktiga profilmapp, och kör migreringen. Hänvisa till testerna och `cargo run --example screenshots` för arbete utan riktig enhet.
+- [x] README: appen och AU:n har skilda profiler. Hörseltestet och varningen för dubbel behandling ser bara andra instanser av appen, inte AU:n. Ändra raderna under **Hearing test** och **Other audio apps**.
+- [x] README: ta bort "There is no download for Linux yet" och hänvisa till avsnittet Download. Version 2.2.0 har publicerats med .deb, .rpm och AppImage.
+- [x] `desktop/README.md`: `cargo run` på macOS använder riktiga ljudenheter och din riktiga profilmapp, och kör migreringen. Hänvisa till testerna och `cargo run --example screenshots` för arbete utan riktig enhet.
+
+**Status: implementerat.** README säger också att ljudeffekten i andra appar ska stängas av före hörseltestet. Inte gjort: rapporten vill ha samma upplysning i testets introduktion, och `docs/manual-test.md` beskriver fortfarande delad profillista och varning för SoundSource.
 
 ---
 
@@ -418,4 +428,4 @@ Provkört i en kopia: båda felen är borta och alla 120 befintliga dsp-tester �
 - [ ] `AUDIOCURVE_HW_TESTS=1` på macOS med AirPods, och på Linux (container eller maskin, se etapp 3).
 - [ ] Lyssna på AirPods: utgångsbyte åt båda håll, start av hörseltestet medan musik nyss pausats, tystning mitt i en ton.
 - [ ] AU:n i en extern värd: spara, stäng och öppna en session, och kör automation av Output level.
-- [ ] Skriv **Status: implementerat** med avvikelser under varje uppgift, som i planen från den 28 november.
+- [x] Skriv **Status: implementerat** med avvikelser under varje uppgift, som i planen från den 28 november.

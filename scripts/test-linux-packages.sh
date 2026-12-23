@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the Linux packages in clean containers of the target distributions and checks that
-# every library the binary needs resolves:
+# every library the binary needs resolves and that it was built with a version:
 #   scripts/test-linux-packages.sh [DIR]      (default: build/linux)
 # - the .deb on Debian 12 and Ubuntu 24.04: install, then install a second copy with a higher
 #   version over it (an upgrade); the .rpm on Fedora 41: install, then reinstall over itself;
@@ -16,7 +16,8 @@ RPM=$(ls "$DIR"/audiocurve-*.rpm)
 APPIMAGE=$(ls "$DIR"/AudioCurve-*.AppImage 2>/dev/null || true)
 
 # Prints the libraries the binary cannot find and fails if there are any.
-LDD_CHECK='missing=$(ldd "$BIN" | grep "not found" || true); if [ -n "$missing" ]; then echo "$missing"; exit 1; fi'
+LDD_CHECK='missing=$(ldd "$BIN" | grep "not found" || true); if [ -n "$missing" ]; then echo "$missing"; exit 1; fi
+"$BIN" --version | grep -E "^AudioCurve [0-9]"'
 
 run() { # image, script
   echo "== $1"

@@ -157,6 +157,8 @@ fn full_run_saves_a_profile_assigned_to_the_output() {
     let record = saved.measurement.expect("the record is kept");
     assert_eq!(record.output.uid, "airpods");
     assert_eq!(record.left, result.left);
+    // The version of this build, which build.rs sets.
+    assert_eq!(record.app_version, env!("AUDIOCURVE_VERSION"));
     assert_eq!(
         saved.profile.left,
         result.audiogram(audiocurve_core::profile::Ear::Left)

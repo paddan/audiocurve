@@ -1,23 +1,12 @@
 # AudioCurve egui app
 
-The AudioCurve macOS app in Rust and egui. `make release` in the repository root builds it into
-`AudioCurve.app`, next to the Swift AUv3 extension (`AU/`).
+The AudioCurve app for macOS and Linux, in Rust and egui. `make release` in the repository root
+builds it into `AudioCurve.app`, next to the Swift AUv3 extension (`AU/`).
 
-## Stage 1
-
-Stage 1 is the whole app above the platform: the model (`src/model/`), the egui UI (`src/ui/`)
-and the engine wrapper, all running on a **fake platform** (`src/platform/fake.rs`). The fake
-platform has three demo outputs (AirPods Pro, Hearing Aids, Mac Studio Speakers) and a route
-that is fed pink noise in real time, so the meters, gain and spectrum move. No sound reaches a
-real device, and there is no tray or Dock icon yet.
-
-Profiles and settings are read from and written to the standard profile store
-(`ProfileStore::standard()`), the same place the Swift app uses.
-
-Left to stage 2: the CoreAudio/AppKit backend behind the traits in `src/platform/mod.rs`, the
-real tray, the Dock icon and reopen handling, launch at login, keeping the app running in
-background mode when the window closes (stage 1 always quits), the migration of the Swift app's
-settings, and packaging.
+- `src/model/`: the app's state and logic, without platform code.
+- `src/ui/`: the window, drawn from the model.
+- `src/platform/`: the traits the model talks to, and what is behind them: `macos/`, `linux/` and
+  `fake.rs`, a made-up platform for tests and screenshots.
 
 ## Run
 
@@ -25,6 +14,24 @@ settings, and packaging.
 cd desktop
 cargo run
 ```
+
+**This is the real app, not a demo.** On macOS and Linux it:
+
+- captures what the computer plays and plays it, processed, on your current output, if that output
+  is ticked under **Active on**
+- reads and writes your own profiles and settings: `~/Library/Application Support/audiocurve` on
+  macOS, `$XDG_DATA_HOME/audiocurve` (or `~/.local/share/audiocurve`) on Linux
+- on macOS, moves the settings of the old Swift app over at its first start.
+
+Quit an installed AudioCurve first: on macOS the sound is processed twice otherwise, and on Linux
+only one instance runs.
+
+To work without real devices and without your own profiles, use the fake platform: run the tests
+(below), or draw the window's screens as pictures with
+`cargo run --example screenshots -- <out dir>`. Both keep their profiles in temporary folders.
+
+`cargo run -- --version` prints the version and exits. It is `dev` unless the build sets
+`AUDIOCURVE_VERSION`, as `make release` and `scripts/package-linux.sh` do.
 
 The window follows the system's light or dark appearance and language.
 
@@ -68,7 +75,8 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-The UI tests draw with `egui_kittest` on wgpu, so they need a GPU (any Mac has one).
+The UI tests draw with `egui_kittest` on wgpu, so they need a GPU (any Mac has one). The tests that
+need real audio devices are skipped unless `AUDIOCURVE_HW_TESTS=1` is set.
 
 ## Screenshots
 

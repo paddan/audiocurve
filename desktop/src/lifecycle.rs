@@ -1,6 +1,7 @@
 //! The app lifecycle rules (Swift `AppDelegate`): what closing the window does, whether the
 //! app starts visible, when it reopens, the Dock icon and how often it ticks.
 
+use std::ffi::OsString;
 use std::time::Duration;
 
 use crate::model::settings::AppMode;
@@ -27,6 +28,11 @@ pub fn on_close_request(mode: AppMode) -> CloseAction {
     } else {
         CloseAction::Hide
     }
+}
+
+/// `--version` among the arguments: print the version and exit, without starting the app.
+pub fn asks_for_version(mut args: impl Iterator<Item = OsString>) -> bool {
+    args.any(|a| a == "--version")
 }
 
 /// Launched by the login item, the app starts without its window.
