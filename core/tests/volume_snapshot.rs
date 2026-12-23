@@ -79,7 +79,7 @@ fn pending_volume_is_saved_read_and_cleared() {
     let (_dir, store) = support::temp_store();
     assert!(store.pending_volumes().is_empty());
     let s = snap("dev-2", &[(1, 0.3), (2, 0.4)], 0);
-    store.save_pending_volume(s.clone());
+    store.save_pending_volume(s.clone()).unwrap();
     assert_eq!(store.pending_volumes(), [s]);
     store.clear_pending_volume("dev-2");
     assert!(store.pending_volumes().is_empty());
@@ -90,8 +90,8 @@ fn pending_volumes_of_two_devices_do_not_overwrite_each_other() {
     let (_dir, store) = support::temp_store();
     let a = snap("a", &[(0, 0.2)], 0);
     let b = snap("b", &[(0, 0.6)], 0);
-    store.save_pending_volume(a.clone());
-    store.save_pending_volume(b);
+    store.save_pending_volume(a.clone()).unwrap();
+    store.save_pending_volume(b).unwrap();
     let mut uids: Vec<String> = store.pending_volumes().into_iter().map(|s| s.device_uid).collect();
     uids.sort();
     assert_eq!(uids, ["a", "b"]);
@@ -102,7 +102,7 @@ fn pending_volumes_of_two_devices_do_not_overwrite_each_other() {
 fn failed_attempts_survive_saving_and_reading() {
     let (_dir, store) = support::temp_store();
     let after = snap("a", &[(1, 0.3)], 0).remaining(&outcomes(&[(1, R::Failed)])).unwrap();
-    store.save_pending_volume(after.clone());
+    store.save_pending_volume(after.clone()).unwrap();
     assert_eq!(store.pending_volume("a"), Some(after.clone()));
     assert_eq!(after.failed_attempts, 1);
 }
@@ -112,8 +112,8 @@ fn update_pending_replaces_with_what_remains_or_clears() {
     let (_dir, store) = support::temp_store();
     let s = snap("a", &[(0, 0.2), (1, 0.3)], 0);
     let b = snap("b", &[(0, 0.6)], 0);
-    store.save_pending_volume(s.clone());
-    store.save_pending_volume(b.clone());
+    store.save_pending_volume(s.clone()).unwrap();
+    store.save_pending_volume(b.clone()).unwrap();
     let rest = s.remaining(&outcomes(&[(0, R::Restored), (1, R::Failed)]));
     store.update_pending_volume("a", rest.clone());
     assert_eq!(store.pending_volume("a"), rest);
@@ -124,9 +124,9 @@ fn update_pending_replaces_with_what_remains_or_clears() {
 #[test]
 fn clearing_one_device_keeps_the_other() {
     let (_dir, store) = support::temp_store();
-    store.save_pending_volume(snap("a", &[(0, 0.2)], 0));
+    store.save_pending_volume(snap("a", &[(0, 0.2)], 0)).unwrap();
     let b = snap("b", &[(0, 0.6)], 0);
-    store.save_pending_volume(b.clone());
+    store.save_pending_volume(b.clone()).unwrap();
     store.clear_pending_volume("a");
     assert_eq!(store.pending_volumes(), [b]);
 }
@@ -136,4 +136,28 @@ fn corrupt_pending_volume_reads_as_empty() {
     let (dir, store) = support::temp_store();
     std::fs::write(dir.path().join("pending-volume.json"), b"nope").unwrap();
     assert!(store.pending_volumes().is_empty());
+}
+
+#[test]
+fn saving_returns_the_merged_snapshot_or_the_error() {
+    let (dir, store) = support::temp_store();
+    store.save_pending_volume(snap("a", &[(1, 0.3)], 1)).unwrap();
+    let merged = store.save_pending_volume(snap("a", &[(1, 1.0), (2, 0.4)], 0)).unwrap();
+    assert_eq!(merged, snap("a", &[(1, 0.3), (2, 0.4)], 1));
+    assert_eq!(store.pending_volume("a"), Some(merged));
+
+    // A directory where the file should be makes the write fail.
+    let path = dir.path().join("pending-volume.json");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(store.save_pending_volume(snap("a", &[(1, 0.3)], 0)).is_err());
+}
+
+#[test]
+fn has_exactly_compares_the_elements() {
+    let s = snap("a", &[(1, 0.3), (2, 0.4)], 0);
+    assert!(s.has_exactly([2, 1]));
+    assert!(!s.has_exactly([1]), "one more is saved than the device has");
+    assert!(!s.has_exactly([1, 2, 3]), "one is not saved");
+    assert!(!s.has_exactly([1, 3]));
 }

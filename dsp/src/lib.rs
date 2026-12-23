@@ -45,8 +45,8 @@ pub unsafe extern "C" fn ac_kernel_free(k: *mut Kernel) {
 /// Copies `*p` if it is valid (`Params::is_valid`); an invalid block is ignored whole.
 ///
 /// # Safety
-/// `k` must be null or valid, `p` null or point to a readable `Params`. Must be called from
-/// a single thread at a time.
+/// `k` must be null or valid, `p` null or point to a readable `Params`. Any thread but the
+/// audio thread: writers wait for each other.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ac_kernel_set_params(k: *mut Kernel, p: *const Params) {
     if let (Some(k), Some(p)) = (unsafe { k.as_ref() }, unsafe { p.as_ref() }) {

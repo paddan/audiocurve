@@ -11,7 +11,8 @@
 #   make install                     copy to /Applications and register the extension
 #   make uninstall                   remove it from /Applications again
 #   make notarize NOTARY_PROFILE=... notarize and staple (needs a Developer ID identity)
-#   make test                        run the Rust and Swift package tests
+#   make test                        run the Rust, Swift package and Audio Unit tests
+#   make test-au                     run the Audio Unit tests alone
 #   make screenshots                 redraw the app's README screenshots in docs/screenshots
 #   make clean                       remove build/
 
@@ -54,6 +55,8 @@ CORE_SRC  := $(wildcard $(CORE_DIR)/AudioCurveCore/*.swift)
 CDSP_DIR  := $(CORE_DIR)/CAudioCurveDSP
 CDSP_HDR  := $(CDSP_DIR)/include/audiocurve_dsp.h
 AU_SRC    := $(wildcard AU/*.swift AU/UI/*.swift)
+AU_TESTS  := $(wildcard AU/Tests/*.swift)
+HOST_ARCH := $(shell uname -m)
 # The Rust app and the crates it builds from; cargo itself decides what to recompile.
 APP_SRC   := desktop/Cargo.toml desktop/Cargo.lock desktop/build.rs desktop/strings/Localizable.xcstrings \
              core/Cargo.toml dsp/Cargo.toml $(shell find desktop/src core/src dsp/src -name '*.rs')
@@ -61,12 +64,12 @@ APP_PLIST := desktop/macos/Info.plist
 APP_STRINGS := desktop/strings/Localizable.xcstrings
 MODMAP    := $(OBJ_DIR)/modules/module.modulemap
 
-SWIFT_FLAGS = -sdk $(SDK) -target $*-apple-macos$(MACOS_MIN) -swift-version 6 \
-              -O -whole-module-optimization -parse-as-library
+SWIFT_BASE_FLAGS = -sdk $(SDK) -target $*-apple-macos$(MACOS_MIN) -swift-version 6 -O -whole-module-optimization
+SWIFT_FLAGS = $(SWIFT_BASE_FLAGS) -parse-as-library
 
 CODESIGN_FLAGS = --force --sign "$(SIGN_IDENTITY)" $(if $(filter -,$(SIGN_IDENTITY)),,--options runtime --timestamp)
 
-.PHONY: all release install uninstall notarize test clean screenshots linux-packages
+.PHONY: all release install uninstall notarize test test-au clean screenshots linux-packages
 # Keep intermediate objects so rebuilds are incremental.
 .SECONDARY:
 .DEFAULT_GOAL := release
@@ -107,12 +110,21 @@ $(OBJ_DIR)/%/shim.o: $(CDSP_DIR)/shim.c $(CDSP_HDR)
 	@mkdir -p $(@D)
 	$(CLANG) -isysroot $(SDK) -target $*-apple-macos$(MACOS_MIN) -O2 -I $(CDSP_DIR)/include -c $< -o $@
 
+# The SDK version of the last build. swiftc refuses a module built with another version, so a new
+# SDK must rebuild it. Written here and not by a rule: under .SECONDARY make skips a missing file.
+SDK_STAMP   := $(OBJ_DIR)/sdk.txt
+SDK_VERSION := $(shell xcrun --sdk macosx --show-sdk-version)
+ifneq ($(SDK_VERSION),$(shell cat $(SDK_STAMP) 2>/dev/null))
+$(shell mkdir -p $(OBJ_DIR) && echo '$(SDK_VERSION)' > $(SDK_STAMP))
+endif
+
 # Compiled with -application-extension because it is linked into the extension.
-$(OBJ_DIR)/%/AudioCurveCore.o: $(CORE_SRC) $(MODMAP)
+$(OBJ_DIR)/%/AudioCurveCore.o: $(CORE_SRC) $(MODMAP) $(SDK_STAMP)
 	@mkdir -p $(@D)
 	$(SWIFTC) $(SWIFT_FLAGS) -application-extension -module-name AudioCurveCore \
 		-I $(dir $(MODMAP)) -emit-module -emit-module-path $(@D)/AudioCurveCore.swiftmodule \
 		-c -o $@ $(CORE_SRC)
+	@touch $@   # swiftc leaves an unchanged object file alone
 
 # --- Executables -----------------------------------------------------------
 
@@ -128,10 +140,25 @@ $(OBJ_DIR)/%/$(AU_NAME): $(AU_SRC) $(OBJ_DIR)/%/AudioCurveCore.o $(OBJ_DIR)/%/sh
 		$(@D)/AudioCurveCore.o $(@D)/shim.o $(@D)/libaudiocurve_dsp.a \
 		-Xlinker -e -Xlinker _NSExtensionMain -Xlinker -dead_strip
 
+# The Audio Unit with its tests, as a program (AU/Tests/main.swift).
+$(OBJ_DIR)/%/$(AU_NAME)Tests: $(AU_SRC) $(AU_TESTS) $(OBJ_DIR)/%/AudioCurveCore.o $(OBJ_DIR)/%/shim.o $(OBJ_DIR)/%/libaudiocurve_dsp.a
+	$(SWIFTC) $(SWIFT_BASE_FLAGS) -module-name $(AU_NAME)Tests \
+		-I $(dir $(MODMAP)) -I $(@D) -emit-executable -o $@ $(AU_SRC) $(AU_TESTS) \
+		$(@D)/AudioCurveCore.o $(@D)/shim.o $(@D)/libaudiocurve_dsp.a
+
+# The version numbers and architectures of the last build: the command line can change them
+# (`make release MARKETING_VERSION=...`) without any file changing. Written like SDK_STAMP, but in
+# the next second: make 3.81 compares whole seconds, and the last bundle may be that new.
+BUILD_STAMP := $(OBJ_DIR)/version.txt
+BUILD_ID    := $(MARKETING_VERSION) $(CURRENT_PROJECT_VERSION) $(ARCHS)
+ifneq ($(BUILD_ID),$(shell cat $(BUILD_STAMP) 2>/dev/null))
+$(shell mkdir -p $(OBJ_DIR) && sleep 1 && echo '$(BUILD_ID)' > $(BUILD_STAMP))
+endif
+
 # The app: the Rust binary `audiocurve` from desktop/, under the bundle's executable name.
-$(OBJ_DIR)/%/$(APP_NAME): $(APP_SRC)
+$(OBJ_DIR)/%/$(APP_NAME): $(APP_SRC) $(BUILD_STAMP)
 	$(call rust_toolchain,$*)
-	cd desktop && "$(CARGO)" build --release --locked --target $(call rust_triple,$*)
+	cd desktop && AUDIOCURVE_VERSION="$(MARKETING_VERSION)" "$(CARGO)" build --release --locked --target $(call rust_triple,$*)
 	@mkdir -p $(@D)
 	cp desktop/target/$(call rust_triple,$*)/release/audiocurve $@
 
@@ -156,7 +183,7 @@ endef
 
 
 $(STAMP): $(foreach a,$(ARCHS),$(OBJ_DIR)/$(a)/$(AU_NAME) $(OBJ_DIR)/$(a)/$(APP_NAME)) \
-          $(APP_PLIST) AU/Info.plist $(APP_STRINGS) AU/Localizable.xcstrings \
+          $(BUILD_STAMP) $(APP_PLIST) AU/Info.plist $(APP_STRINGS) AU/Localizable.xcstrings \
           scripts/xcstrings2strings.py scripts/infoplist-strings.py project.yml Makefile assets/AppIcon.icns
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources $(APPEX)/Contents/MacOS $(APPEX)/Contents/Resources
@@ -217,6 +244,10 @@ test:
 	cd core && "$(CARGO)" test
 	cd desktop && "$(CARGO)" test
 	cd Packages/AudioCurveCore && swift test
+	$(if $(filter Darwin,$(shell uname -s)),$(MAKE) test-au)
+
+test-au: $(OBJ_DIR)/$(HOST_ARCH)/$(AU_NAME)Tests
+	$<
 
 # On Linux (Debian 12 or a container of it): the .deb, .rpm and AppImage in build/linux/.
 linux-packages:

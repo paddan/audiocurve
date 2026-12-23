@@ -49,15 +49,23 @@ pub enum MenuAction {
 }
 
 /// The menu bar icon for the route (Swift `MenuBarIcon.image(for:)`): running is active, paused
-/// or starting is inactive, off or failed is a problem. While a hearing test owns the output
-/// (and AudioCurve is on) it is inactive, also when the output is unknown and the route off.
-pub fn tray_icon_for(route: &RouteTarget, enabled: bool, testing: bool) -> TrayIconState {
+/// or starting is inactive, off or failed is a problem. In Bypass a running route is inactive:
+/// the sound is not processed. While a hearing test owns the output (and AudioCurve is on) it is
+/// inactive, also when the output is unknown and the route off.
+pub fn tray_icon_for(
+    route: &RouteTarget,
+    enabled: bool,
+    testing: bool,
+    bypass: bool,
+) -> TrayIconState {
     if enabled && testing {
         return TrayIconState::Inactive;
     }
     match route {
-        RouteTarget::Running { .. } => TrayIconState::Active,
-        RouteTarget::Paused { .. } | RouteTarget::Starting => TrayIconState::Inactive,
+        RouteTarget::Running { .. } if !bypass => TrayIconState::Active,
+        RouteTarget::Running { .. } | RouteTarget::Paused { .. } | RouteTarget::Starting => {
+            TrayIconState::Inactive
+        }
         RouteTarget::Off | RouteTarget::Failed(_) => TrayIconState::Problem,
     }
 }

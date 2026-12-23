@@ -89,6 +89,30 @@ private func profileFile(_ dir: URL, _ id: UUID) -> URL {
     #expect(throws: ProfileStoreError.notFound) { try store.duplicate(id: UUID()) }
 }
 
+@Test func longNamesAreShortenedToFitTheCopySuffix() throws {
+    for length in [54, 55, 56, 60] {
+        let (store, dir) = tempStore(); defer { try? FileManager.default.removeItem(at: dir) }
+        let x = try store.saveNew(name: String(repeating: "å", count: length), profile: .flat())
+        let c1 = try store.duplicate(id: x.id)
+        let c2 = try store.duplicate(id: x.id)
+        #expect(c1.name.hasSuffix("å copy"))
+        #expect(c2.name.hasSuffix("å copy 2"))
+        for c in [c1, c2] {
+            #expect(c.name.count <= 60)
+            #expect(c.name.count >= min(length + 5, 60))
+        }
+        #expect(store.list().count == 3)
+    }
+}
+
+@Test func longNamesAreShortenedAlsoWhenTheCopyTextComesFirst() throws {
+    let (store, dir) = tempStore(); defer { try? FileManager.default.removeItem(at: dir) }
+    let x = try store.saveNew(name: String(repeating: "a", count: 60), profile: .flat())
+    let name: (String, Int) -> String = { $1 == 1 ? "Kopia av \($0)" : "Kopia \($1) av \($0)" }
+    #expect(try store.duplicate(id: x.id, copyName: name).name == "Kopia av " + String(repeating: "a", count: 51))
+    #expect(try store.duplicate(id: x.id, copyName: name).name == "Kopia 2 av " + String(repeating: "a", count: 49))
+}
+
 @Test func duplicateUsesInjectedCopyName() throws {
     let (store, dir) = tempStore(); defer { try? FileManager.default.removeItem(at: dir) }
     let x = try store.saveNew(name: "X", profile: .flat())

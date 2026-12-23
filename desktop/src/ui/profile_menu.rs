@@ -182,7 +182,7 @@ fn show_dialog(ui: &mut Ui, m: &mut AppModel) {
                 ModalAnswer::Open => Some(Dialog::ConfirmDelete(id)),
                 ModalAnswer::Cancelled => None,
                 ModalAnswer::Confirmed => {
-                    m.editor.delete(id);
+                    m.delete_profile(id);
                     None
                 }
             }

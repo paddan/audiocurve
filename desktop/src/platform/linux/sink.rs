@@ -148,6 +148,8 @@ pub struct SinkOwner {
     /// The node id of the sink the output stream was linked to (a replaced sink keeps its
     /// name but not its id, and `node.dont-reconnect` leaves the stream unlinked).
     out_sink_id: Option<u32>,
+    /// The next connects that fail, for tests.
+    failing_connects: u32,
 }
 
 impl SinkOwner {
@@ -165,6 +167,7 @@ impl SinkOwner {
             stalled_reported: None,
             out_sink_id: None,
             gave_back: false,
+            failing_connects: 0,
         }
     }
 
@@ -232,6 +235,11 @@ impl SinkOwner {
         }
     }
 
+    /// Makes the next `n` connects fail as if PipeWire refused the output stream, for tests.
+    pub(super) fn fail_next_connects(&mut self, n: u32) {
+        self.failing_connects = n;
+    }
+
     /// (Re)creates the output stream to the device sink `target`.
     pub fn connect(&mut self, route_id: Uuid, uid: String, target: String, engine: Arc<Engine>) {
         self.gone_since = None;
@@ -239,22 +247,33 @@ impl SinkOwner {
         self.release_at = None;
         self.out = None;
         let Some(sink) = self.sink.as_mut() else {
-            self.events.push(PlatformEvent::RenderFailed { route_id });
+            self.fail_connect(route_id, uid);
             return;
         };
         let (producer, consumer) = RingBuffer::<f32>::new(MAX_FRAMES * CHANNELS * 4);
         let flags = Arc::new(Flags::default());
         if sink.handoff.push((producer, flags.clone())).is_err() {
+            // The sink stopped reading, so nothing would reach the output. The next route gets
+            // a new sink.
             eprintln!("audiocurve: the sink's handoff ring is full");
+            self.sink = None;
+            self.fail_connect(route_id, uid);
+            return;
         }
-        match create_out(
-            &self.core,
-            &target,
-            engine,
-            consumer,
-            sink.quantum.clone(),
-            flags.clone(),
-        ) {
+        let created = if self.failing_connects > 0 {
+            self.failing_connects -= 1;
+            Err("a test asked for it".into())
+        } else {
+            create_out(
+                &self.core,
+                &target,
+                engine,
+                consumer,
+                sink.quantum.clone(),
+                flags.clone(),
+            )
+        };
+        match created {
             Ok((stream, listener)) => {
                 self.out = Some(OutStream {
                     route_id,
@@ -269,10 +288,19 @@ impl SinkOwner {
             }
             Err(e) => {
                 eprintln!("audiocurve: creating the output stream failed: {e}");
-                *lock(&self.state.out_target) = None;
-                self.events.push(PlatformEvent::RenderFailed { route_id });
+                self.fail_connect(route_id, uid);
             }
         }
+    }
+
+    /// The route has no output stream, so the desktop would play into nothing: the user's
+    /// default is given back after `RELEASE_GRACE`, unless another connect follows. Until then
+    /// `uid` stays the output to play to, so the route is tried again for it.
+    fn fail_connect(&mut self, route_id: Uuid, uid: String) {
+        *lock(&self.state.out_target) = None;
+        *lock(&self.state.playing_to) = Some(uid);
+        self.release_at = Some(Instant::now() + RELEASE_GRACE);
+        self.events.push(PlatformEvent::RenderFailed { route_id });
     }
 
     /// Destroys the output stream of `route_id`, if it is the current one. The sink stays for

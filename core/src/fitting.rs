@@ -134,6 +134,16 @@ fn ratio(soft: f64, loud: f64, extra: f64, max_ratio: f64) -> f64 {
     if den <= 0.0 { max_ratio } else { (60.0 / den).max(1.0).min(max_ratio) }
 }
 
+/// The fitting the kernel gets: `b` itself, or without compression a fixed gain in every band, its
+/// loud-level gain.
+pub fn effective(b: [BandFitting; BAND_COUNT], compression: bool) -> [BandFitting; BAND_COUNT] {
+    if compression {
+        b
+    } else {
+        b.map(|f| BandFitting { gain_soft_db: f.gain_loud_db, gain_loud_db: f.gain_loud_db, compression_ratio: 1.0 })
+    }
+}
+
 /// Linear blend of two fittings for display (weight 1 = `speech`, 0 = `music`). The ratio is
 /// recomputed from the blended gains and not clamped.
 pub fn blend(
@@ -167,7 +177,7 @@ pub struct ParamsInput<'a> {
     pub mpo_dbfs: f64,
     pub output_gain_db: f64,
     pub mode: CompressionMode,
-    /// false: every band gets a fixed gain (its loud-level gain, ratio 1:1).
+    /// false: every band gets a fixed gain (see `effective`).
     pub compression: bool,
     /// false: the band budget and the lookahead limiter are off in the kernel.
     pub limiter: bool,
@@ -207,11 +217,7 @@ pub fn params(input: &ParamsInput) -> Params {
             Some(p) => bands_softened(p, ear, s, input.tone, input.soften_s, rx),
             None => [BandFitting::UNITY; BAND_COUNT],
         };
-        if input.compression {
-            b
-        } else {
-            b.map(|f| BandFitting { gain_soft_db: f.gain_loud_db, gain_loud_db: f.gain_loud_db, compression_ratio: 1.0 })
-        }
+        effective(b, input.compression)
     };
     Params {
         left: set(Ear::Left, Prescription::Speech),

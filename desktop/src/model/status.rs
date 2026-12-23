@@ -19,6 +19,8 @@ pub fn status_text(m: &AppModel) -> (String, Tone) {
     }
     let name = m.current_output.as_ref().map_or("", |d| d.name.as_str());
     match m.route_state() {
+        // The sound goes through untouched.
+        RouteTarget::Running { .. } if m.bypass => (trf("Bypass – %@", &[name]), Tone::Neutral),
         RouteTarget::Running { .. } => (trf("Active – %@", &[name]), Tone::Positive),
         RouteTarget::Paused { .. } => (trf("Paused – %@ is the output", &[name]), Tone::Warning),
         RouteTarget::Starting => (tr("Starting…"), Tone::Neutral),

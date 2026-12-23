@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use audiocurve_app::i18n::{self, Lang, tr};
 use audiocurve_app::model::app::{AppModel, Launch};
 use audiocurve_app::model::editor::{Pane, TrimSelection};
+use audiocurve_app::model::settings::Settings;
 use audiocurve_app::model::status::status_text;
 use audiocurve_app::platform::PlatformEvent;
 use audiocurve_app::platform::fake::{FakeControl, fake};
@@ -26,7 +27,7 @@ static LANG_LOCK: Mutex<()> = Mutex::new(());
 
 struct Fixture {
     _lock: MutexGuard<'static, ()>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     control: FakeControl,
     t: Instant,
 }
@@ -66,7 +67,7 @@ fn model(lang: Lang) -> (Fixture, AppModel) {
     (
         Fixture {
             _lock: lock,
-            _dir: dir,
+            dir,
             control: c,
             t,
         },
@@ -154,6 +155,51 @@ fn bypass_checkbox_sets_bypass() {
     h.get_by_label("Bypass (A/B)").click();
     h.run();
     assert_eq!(h.state().bypass, !before);
+}
+
+/// Without a menu bar item (GNOME without the extension) the window is the only way back on.
+#[test]
+fn the_window_can_turn_audiocurve_on() {
+    let (mut f, m) = model(Lang::En);
+    drop(m);
+    let store = ProfileStore::new(f.dir.path().to_path_buf());
+    Settings {
+        enabled: false,
+        ..Settings::load(store.root())
+    }
+    .save(store.root());
+    let start = |t: Instant| {
+        let (p, c) = fake();
+        c.set_tray_available(false);
+        let launch = Launch {
+            from_login_item: false,
+        };
+        AppModel::new(p, ProfileStore::new(f.dir.path().to_path_buf()), launch, t)
+    };
+    let mut m = start(f.t);
+    settle(&mut m, &mut f.t);
+    assert_eq!(m.route_state(), &RouteTarget::Off);
+    assert!(!m.tray_shown());
+
+    let mut h = harness(m, egui::Theme::Light);
+    h.get_by_label("AudioCurve on").click();
+    h.run();
+    let m = h.state_mut();
+    assert!(m.settings.enabled);
+    f.t = Instant::now();
+    settle(m, &mut f.t);
+    assert!(matches!(m.route_state(), RouteTarget::Running { .. }));
+    h.run();
+    assert!(
+        h.query_by_label("AudioCurve on").is_none(),
+        "it is on: nothing to turn on"
+    );
+    drop(h);
+
+    let mut m = start(f.t);
+    settle(&mut m, &mut f.t);
+    assert!(m.settings.enabled, "kept over a restart");
+    assert!(matches!(m.route_state(), RouteTarget::Running { .. }));
 }
 
 #[test]

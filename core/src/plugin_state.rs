@@ -2,12 +2,18 @@
 
 use serde::{Deserialize, Serialize};
 
+use uuid::Uuid;
+
 use crate::profile::HearingProfile;
+use crate::store::types::WorkingCopy;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PluginState {
     pub version: u32,
     pub profile: Option<HearingProfile>,
+    /// The saved version `profile` came from. Absent in older states.
+    #[serde(rename = "sourceID", default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<Uuid>,
 }
 
 impl PluginState {
@@ -19,7 +25,7 @@ impl PluginState {
 
     /// Never fails. Missing, corrupt, unknown-version or invalid data yields `profile == None`.
     pub fn decode(data: Option<&[u8]>) -> PluginState {
-        let empty = PluginState { version: Self::CURRENT_VERSION, profile: None };
+        let empty = PluginState { version: Self::CURRENT_VERSION, profile: None, source_id: None };
         let Some(state) = data.and_then(|d| serde_json::from_slice::<PluginState>(d).ok()) else { return empty };
         match &state.profile {
             Some(p) if state.version == Self::CURRENT_VERSION && p.validate().is_ok() => state,
@@ -27,9 +33,18 @@ impl PluginState {
         }
     }
 
-    /// Which profile an instance should hold after a host restores its state: a host-supplied
-    /// profile wins, but an empty or foreign state must not wipe the one it already has.
-    pub fn resolve(host_profile: Option<HearingProfile>, current: Option<HearingProfile>) -> Option<HearingProfile> {
-        host_profile.or(current)
+    /// What an instance should hold after a host restores its state: a host-supplied profile wins,
+    /// but an empty or foreign state must not wipe the one it already has. The host's profile never
+    /// keeps the current source, or Save would overwrite an unrelated version; without a source of
+    /// its own that `exists`, it has none.
+    pub fn resolve(
+        host: PluginState,
+        current: Option<WorkingCopy>,
+        exists: impl Fn(Uuid) -> bool,
+    ) -> Option<WorkingCopy> {
+        match host.profile {
+            Some(profile) => Some(WorkingCopy { profile, source_id: host.source_id.filter(|&id| exists(id)) }),
+            None => current,
+        }
     }
 }

@@ -4,6 +4,8 @@ use std::time::Instant;
 
 use audiocurve_app::model::app::{AppModel, Launch, UiRequest};
 use audiocurve_app::model::menu::{MenuAction, MenuItem, build_menu};
+use audiocurve_app::model::status::{Tone, status_text};
+use audiocurve_app::platform::TrayIconState;
 use audiocurve_app::platform::fake::{FakeControl, fake};
 use audiocurve_core::route::RouteFailure;
 use audiocurve_core::store::ProfileStore;
@@ -11,6 +13,11 @@ use support::example_profile;
 
 fn start() -> (tempfile::TempDir, AppModel, FakeControl, Instant) {
     let dir = tempfile::tempdir().unwrap();
+    let (m, c, t) = start_in(&dir);
+    (dir, m, c, t)
+}
+
+fn start_in(dir: &tempfile::TempDir) -> (AppModel, FakeControl, Instant) {
     let store = ProfileStore::new(dir.path().to_path_buf());
     let (p, c) = fake();
     let t = Instant::now();
@@ -22,7 +29,7 @@ fn start() -> (tempfile::TempDir, AppModel, FakeControl, Instant) {
         },
         t,
     );
-    (dir, m, c, t)
+    (m, c, t)
 }
 
 /// Ticks at each deadline until there is none or 5 s have passed.
@@ -105,6 +112,27 @@ fn menu_has_the_sketched_layout() {
 }
 
 #[test]
+fn bypass_is_not_shown_as_active() {
+    let (_d, mut m, c, mut t) = start();
+    settle(&mut m, &mut t);
+    assert_eq!(c.tray_icons().last(), Some(&TrayIconState::Active));
+
+    m.set_bypass(true, t);
+    settle(&mut m, &mut t);
+    assert_eq!(
+        status_text(&m),
+        ("Bypass – AirPods Pro".to_string(), Tone::Neutral)
+    );
+    assert_eq!(shape(&build_menu(&m))[1], "text Bypass – AirPods Pro");
+    assert_eq!(c.tray_icons().last(), Some(&TrayIconState::Inactive));
+
+    m.set_bypass(false, t);
+    settle(&mut m, &mut t);
+    assert_eq!(status_text(&m).1, Tone::Positive);
+    assert_eq!(c.tray_icons().last(), Some(&TrayIconState::Active));
+}
+
+#[test]
 fn saved_profiles_add_the_profile_submenu_with_an_unsaved_entry() {
     let (_d, mut m, _c, t) = start();
     m.editor.set_profile(example_profile(), t);
@@ -181,6 +209,43 @@ fn other_host_warning_appears_with_the_app_name() {
     assert!(s.contains(
         &"text AudioCurve is also running in logic10: the sound is processed twice.".to_string()
     ));
+}
+
+#[test]
+fn deleting_an_assigned_profile_checks_the_dash() {
+    let (dir, mut m, _c, t) = start();
+    m.editor.set_profile(example_profile(), t);
+    m.editor.save_as("Example");
+    m.editor.save_as("Other");
+    let id = m.editor.saved[0].id;
+    let aids = m.available_outputs[1].clone();
+    m.levels.output_gain_db = -7.0;
+    m.assign(&aids, Some(id));
+    let assigned = ProfileStore::new(dir.path().to_path_buf()).load_assignments();
+
+    let check_dash = |m: &AppModel, when: &str| {
+        assert_eq!(
+            shape(submenu(&build_menu(m), "Profile for Hearing Aids")),
+            ["check on —", "check off Other"],
+            "{when}"
+        );
+        let a = m.assignments.assignment("aids").expect(when);
+        assert_eq!(a.levels.map(|l| l.output_gain_db), Some(-7.0), "{when}");
+    };
+    m.delete_profile(id);
+    check_dash(&m, "at once");
+    m.quit();
+    drop(m);
+    let (mut m, _c, _t) = start_in(&dir);
+    check_dash(&m, "after a restart");
+    m.quit();
+    drop(m);
+
+    // Deleted by the plugin, which leaves the file as it is.
+    let store = ProfileStore::new(dir.path().to_path_buf());
+    store.save_assignments(&assigned).unwrap();
+    let (m, _c, _t) = start_in(&dir);
+    check_dash(&m, "after a restart with a stale file");
 }
 
 #[test]

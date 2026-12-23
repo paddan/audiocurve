@@ -15,8 +15,9 @@
 //! computed against it, so a ceiling change takes effect with the lookahead: it never clips
 //! samples already in flight and never lets new ones through unprotected.
 //!
-//! `process_released` drops the ceiling (need = 1, clamp at 0 dBFS) without resetting the
-//! gain: it releases smoothly to unity, so protection can end without a step.
+//! A sample can be marked as unprotected (`process_protected`): it has no ceiling (need = 1,
+//! clamp at 0 dBFS). The mark travels with the sample too, so protection starts and ends at the
+//! exact sample, whatever the block size, and the gain releases smoothly to unity after it.
 
 const LOOKAHEAD_S: f64 = 0.005;
 const RELEASE_S: f64 = 0.150;
@@ -157,17 +158,22 @@ impl Chan {
         self.delay[o]
     }
 
-    /// Updates the gain for sample index `t` (after `push_signal`) and returns it.
+    /// The gain the detected sample `n = t - TP_DELAY` needs (after `push_signal`).
     #[inline]
-    fn update_gain(&mut self, t: u64, hpos: usize, rpos: usize, s: &Shared) -> f32 {
-        // Window x[t - TAPS + 1 ..= t]; the detected sample n = t - TP_DELAY is w[TP_DELAY - 1].
+    fn need(&self, hpos: usize, s: &Shared) -> f32 {
+        // Window x[t - TAPS + 1 ..= t]; sample n is w[TP_DELAY - 1].
         let w = &self.hist[hpos + 1..hpos + 1 + TP_TAPS_PER_PHASE];
         let mut peak = w[TP_DELAY - 1].abs();
         for taps in &s.taps {
             let y: f32 = taps.iter().zip(w).map(|(a, b)| a * b).sum();
             peak = peak.max(y.abs());
         }
-        let need = need_gain(peak, s.c_guard, s.k0);
+        need_gain(peak, s.c_guard, s.k0)
+    }
+
+    /// Updates the gain for sample index `t` with the `need` of its detected sample and returns it.
+    #[inline]
+    fn update_gain(&mut self, t: u64, need: f32, rpos: usize, s: &Shared) -> f32 {
         // Sliding minimum over the last L + 1 needs.
         let cap = self.dq_idx.len();
         while self.dq_len > 0 {
@@ -229,6 +235,8 @@ pub struct Limiter {
     min_g: [f32; 2],
     /// Clamp level per delayed sample, indexed like `Chan::delay`.
     clamp: Vec<f32>,
+    /// Whether each delayed sample is under the ceiling, indexed like `Chan::delay`.
+    protect: Vec<bool>,
 }
 
 impl Limiter {
@@ -251,6 +259,7 @@ impl Limiter {
             },
             min_g: [1.0; 2],
             clamp: vec![1.0; latency + 1],
+            protect: vec![true; latency + 1],
         }
     }
 
@@ -271,6 +280,7 @@ impl Limiter {
         self.t = 0;
         self.min_g = [1.0; 2];
         self.clamp.fill(1.0);
+        self.protect.fill(true);
     }
 
     #[inline]
@@ -282,13 +292,16 @@ impl Limiter {
     }
 
     /// Bypass that keeps the same latency: delays the input and only hard-clamps at
-    /// 0 dBFS (NaN-safe). Gain state is reset so re-enabling starts clean.
-    pub fn process_bypass(&mut self, l: &mut [f32], r: &mut [f32]) {
+    /// 0 dBFS (NaN-safe). Gain state is reset so re-enabling starts clean. `protect` is as for
+    /// `process_protected`: it counts for the samples still in flight when the limiter is
+    /// enabled again.
+    pub(crate) fn process_bypass(&mut self, l: &mut [f32], r: &mut [f32], protect: &[bool]) {
         self.ch.iter_mut().for_each(Chan::reset_gain);
         self.min_g = [1.0; 2];
         self.clamp.fill(1.0);
-        for (xl, xr) in l.iter_mut().zip(r.iter_mut()) {
+        for (i, (xl, xr)) in l.iter_mut().zip(r.iter_mut()).enumerate() {
             let (pos, hpos) = (self.pos, self.hpos);
+            self.protect[pos] = protect[i];
             *xl = safe_clamp(self.ch[0].push_signal(finite_or_zero(*xl), pos, hpos), 1.0);
             *xr = safe_clamp(self.ch[1].push_signal(finite_or_zero(*xr), pos, hpos), 1.0);
             self.advance();
@@ -297,31 +310,20 @@ impl Limiter {
 
     /// Realtime-safe: no allocation, no locks. A NaN ceiling counts as the absolute ceiling.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32], ceiling_dbfs: f64) {
-        self.process_linked(l, r, ceiling_dbfs, &[]);
+        self.process_protected(l, r, ceiling_dbfs, &[], &[]);
     }
 
     /// Move each gain toward the more attenuated channel, never above the
     /// channel's own safe gain. An empty link curve leaves both ears independent.
-    pub(crate) fn process_linked(&mut self, l: &mut [f32], r: &mut [f32], ceiling_dbfs: f64, link: &[f32]) {
+    /// Only the samples marked in `protect` are under the ceiling; empty means all of them.
+    pub(crate) fn process_protected(&mut self, l: &mut [f32], r: &mut [f32], ceiling_dbfs: f64, link: &[f32],
+                                    protect: &[bool]) {
+        debug_assert_eq!(l.len(), r.len());
         debug_assert!(link.is_empty() || link.len() == l.len());
+        debug_assert!(protect.is_empty() || protect.len() == l.len());
         let cd = ceiling_dbfs.min(ABSOLUTE_CEILING_DBFS);
         let c = 10f64.powf(cd / 20.0) as f32;
         let guard = 10f64.powf((cd - TP_GUARD_DB) / 20.0) as f32;
-        self.run(l, r, c, guard, link);
-    }
-
-    /// No ceiling: the gain releases to unity from wherever it is, the output is only clamped
-    /// at 0 dBFS. Same latency and state as `process`, so switching between them is seamless.
-    pub fn process_released(&mut self, l: &mut [f32], r: &mut [f32]) {
-        self.release_linked(l, r, &[]);
-    }
-
-    pub(crate) fn release_linked(&mut self, l: &mut [f32], r: &mut [f32], link: &[f32]) {
-        self.run(l, r, 1.0, f32::INFINITY, link);
-    }
-
-    fn run(&mut self, l: &mut [f32], r: &mut [f32], c: f32, guard: f32, link: &[f32]) {
-        debug_assert_eq!(l.len(), r.len());
         self.shared.c_guard = guard;
         self.shared.k0 = guard * 10f32.powf(-(KNEE_DB as f32) / 40.0);
         let len = self.clamp.len();
@@ -330,13 +332,17 @@ impl Limiter {
             let (pos, hpos, rpos, t) = (self.pos, self.hpos, self.rpos, self.t);
             // The gain computed now is for sample t - TP_DELAY; its clamp goes with it. The
             // slot after `pos` is the sample leaving the delay line now.
-            self.clamp[(pos + len - TP_DELAY) % len] = c;
+            self.protect[pos] = protect.get(i).copied().unwrap_or(true);
+            let detected = (pos + len - TP_DELAY) % len;
+            let protected = self.protect[detected];
+            self.clamp[detected] = if protected { c } else { 1.0 };
             let out_c = self.clamp[if pos + 1 == len { 0 } else { pos + 1 }];
             let mut gains = [0.0; 2];
             for (k, x) in [&mut *xl, &mut *xr].into_iter().enumerate() {
                 let ch = &mut self.ch[k];
                 *x = ch.push_signal(finite_or_zero(*x), pos, hpos);
-                gains[k] = ch.update_gain(t, hpos, rpos, &self.shared);
+                let need = if protected { ch.need(hpos, &self.shared) } else { 1.0 };
+                gains[k] = ch.update_gain(t, need, rpos, &self.shared);
             }
             let common = gains[0].min(gains[1]);
             let amount = link.get(i).copied().unwrap_or(0.0);
@@ -361,7 +367,7 @@ mod tests {
             let mut lim = Limiter::new(48000.0, 2048);
             let mut l = [1.0; 2048];
             let mut r = [0.1; 2048];
-            lim.process_linked(&mut l, &mut r, -12.0, &[amount; 2048]);
+            lim.process_protected(&mut l, &mut r, -12.0, &[amount; 2048], &[]);
             (l, r, lim.last_reduction_db())
         };
         let (l, r, _) = render(0.0);

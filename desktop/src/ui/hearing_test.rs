@@ -10,8 +10,8 @@ use audiocurve_core::hearing_test::{
 use audiocurve_core::profile::Ear;
 use egui::{
     Align, Align2, Button, Color32, Event, FontId, Id, Key, Label, Layout, ProgressBar, Rect,
-    Response, RichText, Role, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, WidgetInfo, pos2,
-    vec2,
+    Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
 };
 
 use crate::i18n::{self, Lang, tr, trf};
@@ -25,11 +25,15 @@ const SECTION_SPACING: f32 = 14.0;
 const EAR_SIZE: f32 = 170.0;
 const EAR_SPACING: f32 = 96.0;
 const PULSE_PERIOD_S: f64 = 1.2;
+/// The save form's height in the first frame, before it has been measured.
+const FORM_HEIGHT: f32 = 90.0;
 
 /// What the screens show of the session, read once per frame.
 struct View {
     phase: Phase,
-    /// The output the test runs on, else the current output.
+    /// The current output's UID: the one Start is for.
+    output_uid: Option<String>,
+    /// The current output on the intro, else the output of the test.
     output_name: Option<String>,
     /// The output the test ran on.
     device_name: String,
@@ -48,13 +52,19 @@ struct View {
 
 impl View {
     fn read(m: &mut AppModel) -> Option<View> {
-        let current = m.current_output.as_ref().map(|d| d.name.clone());
+        let current = m.current_output.clone();
         let blocking_host = m.hearing_blocking_host_name();
         let h = m.hearing()?;
         let device_name = h.device().map(|d| d.name.clone());
+        let phase = h.phase().clone();
+        let (output_uid, current_name) = current.map(|d| (d.uid, d.name)).unzip();
         Some(View {
-            phase: h.phase().clone(),
-            output_name: device_name.clone().or(current),
+            output_uid,
+            output_name: match phase {
+                Phase::Intro => current_name,
+                _ => device_name.clone(),
+            },
+            phase,
             device_name: device_name.unwrap_or_default(),
             stop_reason: h.stop_reason(),
             remind_volume_down: h.remind_volume_down(),
@@ -99,14 +109,17 @@ pub fn show(ui: &mut Ui, m: &mut AppModel, now: Instant) {
         Phase::Running(p) => running(ui, m, p, now),
         Phase::Paused(reason) => paused(ui, m, &v, *reason, now),
         Phase::Done(r) => result(ui, m, &v, r, form_id, now),
-        Phase::SaveFailed => {
+        Phase::SaveFailed | Phase::AssignFailed => {
             let r = m.hearing().and_then(|h| h.result().cloned());
             if let Some(r) = r {
                 result(ui, m, &v, &r, form_id, now);
             }
         }
     }
-    if !matches!(v.phase, Phase::Done(_) | Phase::SaveFailed) {
+    if !matches!(
+        v.phase,
+        Phase::Done(_) | Phase::SaveFailed | Phase::AssignFailed
+    ) {
         ui.data_mut(|d| d.remove::<SaveForm>(form_id));
     }
 }
@@ -191,8 +204,10 @@ fn intro(ui: &mut Ui, m: &mut AppModel, v: &View, now: Instant) {
         let cancel = ui.button(tr("Cancel")).clicked();
         if cancel {
             m.hearing_cancel(now);
-        } else if start || (v.can_start && default_action(ui)) {
-            m.hearing_start(now);
+        } else if (start || (v.can_start && default_action(ui)))
+            && let Some(uid) = &v.output_uid
+        {
+            m.hearing_start_on(uid, now);
         }
     });
 }
@@ -433,15 +448,35 @@ fn result(
             legend_entry(ui, Ear::Right);
         });
     });
-    audiogram::show_read_only(ui, &r.audiogram(Ear::Left), &r.audiogram(Ear::Right), 300.0);
 
     let mut warnings = Vec::new();
     if v.remind_volume_down {
         warnings.push(tr("Turn the volume back down now."));
     }
     warnings.extend(TestWarning::from_flags(&r.flags).iter().map(warning_text));
-    warning_list(ui, &warnings);
+    // The chart and the warnings scroll when the window is too short for them, so the form below
+    // is always in view.
+    let height_id = form_id.with("height");
+    let form_height = ui
+        .data(|d| d.get_temp::<f32>(height_id))
+        .unwrap_or(FORM_HEIGHT);
+    let gap = ui.spacing().item_spacing.y;
+    ScrollArea::vertical()
+        .max_height((ui.available_height() - gap - form_height).max(0.0))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            audiogram::show_read_only(ui, &r.audiogram(Ear::Left), &r.audiogram(Ear::Right), 300.0);
+            warning_list(ui, &warnings);
+        });
+    let form = ui.scope(|ui| save_form(ui, m, v, form_id, now)).response;
+    if (form.rect.height() - form_height).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(height_id, form.rect.height()));
+        ui.ctx().request_discard("the save form's height");
+    }
+}
 
+/// The hint, the name and "Use on", and the buttons, under what they did not manage to save.
+fn save_form(ui: &mut Ui, m: &mut AppModel, v: &View, form_id: Id, now: Instant) {
     let c = secondary(ui.visuals());
     ui.label(
         RichText::new(tr(
@@ -456,8 +491,11 @@ fn result(
             name: v.default_name.clone(),
             assign: true,
         });
+    // Then the profile is saved under this name, and only its output is left.
+    let assign_failed = v.phase == Phase::AssignFailed;
     ui.horizontal(|ui| {
-        ui.add(
+        ui.add_enabled(
+            !assign_failed,
             TextEdit::singleline(&mut form.name)
                 .hint_text(tr("Name"))
                 .desired_width(320.0),
@@ -467,14 +505,18 @@ fn result(
     });
     ui.data_mut(|d| d.insert_temp(form_id, form.clone()));
 
+    let failed = assign_failed || v.phase == Phase::SaveFailed;
+    // On a line of its own: with a long output name it would push the buttons out of the window.
+    if assign_failed {
+        let text = "The profile was saved, but could not be set for %@.";
+        warning(ui, &trf(text, &[&v.device_name]));
+    } else if failed {
+        warning(ui, &tr("The profile could not be saved."));
+    }
     ui.horizontal(|ui| {
-        let failed = v.phase == Phase::SaveFailed;
-        if failed {
-            warning(ui, &tr("The profile could not be saved."));
-        }
         let save = prominent(ui, &tr(if failed { "Retry" } else { "Save" }), true).clicked();
-        let discard = ui.button(tr("Discard")).clicked();
-        if discard {
+        let leave = if assign_failed { "Close" } else { "Discard" };
+        if ui.button(tr(leave)).clicked() {
             m.hearing_discard(now);
         } else if save || (!failed && default_action(ui)) {
             m.hearing_save(&form.name, form.assign);

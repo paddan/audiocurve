@@ -119,6 +119,14 @@ impl RouteController {
         self.schedule_apply(now);
     }
 
+    /// Runs a scheduled apply now instead of when it is due. Nothing without one.
+    pub fn apply_now(&mut self, now: Instant) -> RouteEvents {
+        if self.apply_at.take().is_some() {
+            self.apply(now);
+        }
+        self.take_events()
+    }
+
     /// When `tick` next has work to do.
     pub fn next_deadline(&self) -> Option<Instant> {
         match (self.apply_at, self.retry.as_ref().map(|r| r.at)) {
@@ -174,6 +182,12 @@ impl RouteController {
         self.take_events()
     }
 
+    /// The engine failed twice within `DEATH_WINDOW`, and only `retry_plugin` starts it again. Also
+    /// true while AudioCurve is off, when `state` does not show it.
+    pub fn is_plugin_latched(&self) -> bool {
+        self.plugin_failed
+    }
+
     /// Leaves `Failed(Plugin)`: clears the latch and asks for a reload.
     pub fn retry_plugin(&mut self, now: Instant) -> RouteEvents {
         if self.is_shut_down {
@@ -203,6 +217,8 @@ impl RouteController {
     }
 
     fn schedule_apply(&mut self, now: Instant) {
+        // A retry due before the apply would build for the old inputs. The apply builds anew.
+        self.retry = None;
         if self.apply_at.is_none() && !self.is_shut_down {
             self.apply_at = Some(now + Self::COALESCE);
         }

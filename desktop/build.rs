@@ -1,4 +1,5 @@
-//! Generates `OUT_DIR/strings.rs`: a `match`-based lookup from the xcstrings catalog.
+//! Generates `OUT_DIR/strings.rs`: a `match`-based lookup from the xcstrings catalog. Also sets
+//! `AUDIOCURVE_VERSION` for `audiocurve_app::VERSION` when the build does not.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -8,6 +9,11 @@ const LANGS: [&str; 7] = ["sv", "da", "nb", "fi", "de", "fr", "es"];
 fn main() {
     println!("cargo:rerun-if-changed=strings/Localizable.xcstrings");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=AUDIOCURVE_VERSION");
+    let version = std::env::var("AUDIOCURVE_VERSION").unwrap_or_default();
+    let version = if version.is_empty() { "dev" } else { &version };
+    println!("cargo:rustc-env=AUDIOCURVE_VERSION={version}");
+
     let text = std::fs::read_to_string("strings/Localizable.xcstrings").expect("read catalog");
     let catalog: serde_json::Value = serde_json::from_str(&text).expect("parse catalog");
     let strings = catalog["strings"].as_object().expect("strings object");

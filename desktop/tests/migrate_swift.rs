@@ -40,11 +40,12 @@ fn snapshot_without_attempts_parses_with_zero() {
 fn migrate_keeps_existing_original_and_fills_settings_once() {
     let dir = tempfile::tempdir().unwrap();
     let store = ProfileStore::new(dir.path().to_path_buf());
-    store.save_pending_volume(VolumeSnapshot {
+    let original = VolumeSnapshot {
         device_uid: "x".into(),
         scalars: [(0, 0.3)].into(),
         failed_attempts: 0,
-    });
+    };
+    store.save_pending_volume(original).unwrap();
     let d = SwiftDefaults {
         enabled: Some(false),
         background_processing: Some(false),

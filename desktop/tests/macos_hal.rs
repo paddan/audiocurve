@@ -26,6 +26,16 @@ fn default_output_has_uid_name_and_rate() {
     assert!((8_000.0..=384_000.0).contains(&rate), "rate {rate}");
 }
 
+/// The kernel's stream list and the buffer list agree on what the output has.
+#[test]
+fn the_default_output_has_channels() {
+    let Some(id) = default_output_or_skip() else {
+        return;
+    };
+    assert!(hal::output_channels(id) >= 1);
+    assert_eq!(hal::output_channels(0), 0, "no such device");
+}
+
 #[test]
 fn output_devices_contains_the_default_and_no_own_routes() {
     let Some(id) = default_output_or_skip() else {

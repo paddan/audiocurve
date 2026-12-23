@@ -117,11 +117,19 @@ public final class ProfileStore: @unchecked Sendable {
         throws(ProfileStoreError) -> SavedProfile {
         guard let s = saved(id: id) else { throw .notFound }
         let taken = Set(list().map { $0.name.lowercased() })
+        // The base is shortened when the name would be too long: cutting the finished name could
+        // cut off what tells the copy from the original.
+        func name(_ n: Int) -> String {
+            let full = copyName(s.name, n)
+            let excess = full.count - Self.maxNameLength
+            if excess <= 0 { return full }
+            return copyName(s.name.dropLast(excess).trimmingCharacters(in: .whitespacesAndNewlines), n)
+        }
         var n = 1
-        var candidate = copyName(s.name, n)
+        var candidate = name(n)
         while taken.contains(candidate.lowercased()) {
             n += 1
-            candidate = copyName(s.name, n)
+            candidate = name(n)
         }
         return try saveNew(name: candidate, profile: s.profile)
     }

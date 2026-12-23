@@ -81,10 +81,15 @@ impl Volume for LinuxVolume {
         })
     }
 
-    fn set_max(&mut self, uid: &str) -> bool {
+    fn set_max(&mut self, s: &VolumeSnapshot) -> bool {
+        let uid = s.device_uid.as_str();
         let Some((device_id, r)) = self.route(uid) else {
             return false;
         };
+        if !s.has_exactly(0..=r.volumes.len() as u32) {
+            eprintln!("AudioCurve: the volume of {uid} is not saved in full, so it is not raised");
+            return false;
+        }
         self.write(device_id, &r, vec![1.0; r.volumes.len()]);
         let ok = self.settle(uid, |r| r.volumes.iter().all(|v| *v >= MAX_THRESHOLD));
         if !ok {
@@ -148,5 +153,9 @@ impl Volume for LinuxVolume {
 
     fn is_settable(&self, uid: &str) -> bool {
         self.route(uid).is_some()
+    }
+
+    fn is_ready(&self) -> bool {
+        self.pw.is_connected()
     }
 }

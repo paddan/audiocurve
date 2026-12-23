@@ -715,6 +715,47 @@ fn bypass_impulse_arrives_after_the_reported_latency() {
 }
 
 #[test]
+fn starting_in_bypass_is_transparent_at_every_block_size() {
+    let mut x = vec![0f32; 4096];
+    x[10] = 0.85;
+    let mut want = vec![0f32; 4096];
+    want[410] = 0.85;
+    for block in [64, 128, 256, 480, 512, 4096] {
+        for bypass in [false, true] {
+            let h = Handle::new(FS, 4096).unwrap();
+            let mut p = Params::unity();
+            p.mpo_dbfs = -20.0;
+            p.active = if bypass { 1.0 } else { 0.0 };
+            h.set_params(&p);
+            h.set_bypass(bypass);
+            for start in ["cold", "after reset"] {
+                let (l, r) = run_on(&h, &x, &x, block);
+                assert_eq!(l[410], 0.85, "block {block}, bypass {bypass}, {start}");
+                assert!(l == want && r == want, "block {block}, bypass {bypass}, {start}: not the delayed input");
+                unsafe { h.reset() };
+            }
+        }
+    }
+}
+
+#[test]
+fn turning_the_limiter_on_or_off_in_bypass_changes_nothing() {
+    let h = Handle::new(FS, 512).unwrap();
+    h.set_bypass(true);
+    let mut p = Params::unity();
+    p.mpo_dbfs = -20.0;
+    let x = sine(1000.0, -1.0, 0.4, FS);
+    let lat = h.latency_frames() as usize;
+    let mut y = Vec::new();
+    for (k, c) in x.chunks(500).enumerate() {
+        p.limiter_enabled = (k / 3 % 2) as f64;
+        h.set_params(&p);
+        y.extend(run_on(&h, c, c, 500).0);
+    }
+    assert_eq!(y[lat..], x[..x.len() - lat]);
+}
+
+#[test]
 fn bypass_toggles_glide_without_gaps_or_jumps() {
     let h = Handle::new(FS, 512).unwrap();
     h.set_params(&Params::unity());

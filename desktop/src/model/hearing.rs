@@ -1,8 +1,9 @@
 //! The hearing test session (Swift `HearingTestModel`): drives core's `HearingTest`, plays its
 //! tones through `TestTone` and owns the device volume while the test runs.
 //!
-//! Safety order before the first tone: the route is paused (`AppModel::testing`), the generator
-//! starts silent, the original volume is saved as the pending snapshot, then raised to max. The
+//! Safety order before the first tone: the checks pass, the route is torn down
+//! (`AppModel::testing`), the checks pass again, the generator starts silent, the original volume
+//! is saved as the pending snapshot, then what was saved is raised to max. The
 //! volume is raised only while the test is running: whenever it pauses or ends — pause, finish,
 //! cancel, stop, quit — the tones go off first, then the volume is restored and the pending
 //! snapshot cleared. A restore that fails (device gone) keeps the snapshot, so it is restored when
@@ -10,8 +11,10 @@
 //!
 //! The Swift run loop is a state machine here: `tick(now)` runs what is due and
 //! `next_deadline()` says when to call it next. Per presentation: the gap, the tone
-//! (`ToneSynth::DURATION`), then the response window. A press ends the window early; no press is
-//! "not heard". The environment is checked every `CHECK_INTERVAL`.
+//! (`ToneSynth::DURATION`), then the response window, which opens when the generator has rendered
+//! the whole tone. A press ends the window early; no press is "not heard". A tone that is not
+//! rendered stops the test: it must not count as missed. The environment is checked every
+//! `CHECK_INTERVAL`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -34,6 +37,10 @@ use crate::platform::{Activity, TestTone, Volume};
 /// Time to answer after the tone ends.
 const RESPONSE_WINDOW: Duration = Duration::from_millis(1500);
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// How long after its end a tone may still be rendering before the test stops.
+const TONE_GRACE: Duration = Duration::from_secs(1);
+/// How often a tone that should have ended is looked at.
+const TONE_POLL: Duration = Duration::from_millis(20);
 /// Below this the generator cannot render the highest test tones (Swift
 /// `ToneGenerator.minimumSampleRate`).
 const MIN_SAMPLE_RATE: f64 = 44_100.0;
@@ -45,12 +52,15 @@ pub enum Phase {
     Paused(PauseReason),
     Done(HearingTestResult),
     SaveFailed,
+    /// The profile is saved, but could not be assigned to the output.
+    AssignFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseReason {
     User,
     OtherSound,
+    Muted,
 }
 
 /// Why a running test stopped; shown on the intro screen.
@@ -69,14 +79,18 @@ pub enum StopReason {
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Gap(Instant),
-    Tone(Instant),
+    /// Looked at next at `at`; given up at `give_up`.
+    Tone {
+        at: Instant,
+        give_up: Instant,
+    },
     Window(Instant),
 }
 
 impl Step {
     fn due(self) -> Instant {
         match self {
-            Step::Gap(t) | Step::Tone(t) | Step::Window(t) => t,
+            Step::Gap(t) | Step::Tone { at: t, .. } | Step::Window(t) => t,
         }
     }
 }
@@ -319,6 +333,11 @@ impl HearingSession {
                 break;
             }
             let p = p.clone();
+            // Between two checks too: a tone nobody could hear must not count as missed.
+            if self.output_muted(env) {
+                self.pause(env, PauseReason::Muted);
+                return;
+            }
             match step {
                 Step::Gap(_) => {
                     if !self.generator || !env.tone.is_playing() {
@@ -327,17 +346,32 @@ impl HearingSession {
                     }
                     self.heard = false;
                     env.tone.play(p.ear, p.frequency_hz, p.level_dbfs);
-                    let tone = Duration::from_secs_f64(ToneSynth::DURATION);
-                    self.step = Some(Step::Tone(now + tone));
+                    let end = now + Duration::from_secs_f64(ToneSynth::DURATION);
+                    self.step = Some(Step::Tone {
+                        at: end,
+                        give_up: end + TONE_GRACE,
+                    });
                 }
-                Step::Tone(end) => self.step = Some(Step::Window(end + RESPONSE_WINDOW)),
+                Step::Tone { .. } if env.tone.is_tone_finished() => {
+                    self.step = Some(Step::Window(now + RESPONSE_WINDOW));
+                }
+                Step::Tone { give_up, .. } if now >= give_up => {
+                    eprintln!("AudioCurve: the hearing test's tone was not played to its end");
+                    self.stop(env, Some(StopReason::GeneratorStopped));
+                    return;
+                }
+                Step::Tone { give_up, .. } => {
+                    let at = (now + TONE_POLL).min(give_up);
+                    self.step = Some(Step::Tone { at, give_up });
+                }
                 Step::Window(_) => self.answer(env, now),
             }
         }
     }
 
     /// Stops the test when the output, the other hosts, the sample rate or the generator changed;
-    /// pauses it when another app plays. On the intro screen and while paused, refreshes the checks.
+    /// pauses it when another app plays or the output is muted. On the intro screen and while
+    /// paused, refreshes the checks.
     pub(crate) fn check_environment(&mut self, env: &mut Env) {
         match self.phase {
             Phase::Intro => self.refresh_checks(env),
@@ -356,13 +390,22 @@ impl HearingSession {
                         self.stop(env, Some(StopReason::GeneratorStopped));
                     } else if env.activity.others_playing() {
                         self.pause(env, PauseReason::OtherSound);
+                    } else if self.output_muted(env) {
+                        self.pause(env, PauseReason::Muted);
                     }
                 } else {
                     self.refresh_checks(env);
                 }
             }
-            Phase::Done(_) | Phase::SaveFailed => {}
+            Phase::Done(_) | Phase::SaveFailed | Phase::AssignFailed => {}
         }
+    }
+
+    /// The test's output is muted now.
+    fn output_muted(&self, env: &Env) -> bool {
+        self.device
+            .as_ref()
+            .is_some_and(|d| env.volume.is_muted(&d.uid))
     }
 
     /// The checks Start makes, read now. True when the test may start.
@@ -374,8 +417,8 @@ impl HearingSession {
         self.can_start()
     }
 
-    /// Starts the test after `may_start`: route paused, generator started silent, volume saved
-    /// and raised, then the first presentation.
+    /// Starts the test after `may_start`, with the route paused by the caller: generator started
+    /// silent, volume saved and raised, then the first presentation.
     pub(crate) fn start(&mut self, env: &mut Env, now: Instant) {
         let Some(out) = self.output.clone() else {
             return;
@@ -383,7 +426,6 @@ impl HearingSession {
         self.stop_reason = None;
         self.remind_volume_down = false;
         self.manual_volume = false;
-        *env.testing = true;
         self.device = Some(out.clone());
         self.generator = true;
         if let Err(e) = env.tone.start(&out.uid) {
@@ -411,7 +453,7 @@ impl HearingSession {
     /// "I hear it". Counts only while a tone or its response window is open.
     pub(crate) fn respond(&mut self, env: &mut Env, now: Instant) {
         if matches!(self.phase, Phase::Running(_))
-            && matches!(self.step, Some(Step::Tone(_) | Step::Window(_)))
+            && matches!(self.step, Some(Step::Tone { .. } | Step::Window(_)))
         {
             self.heard = true;
             self.answer(env, now);
@@ -476,9 +518,12 @@ impl HearingSession {
         self.end_active(env);
     }
 
-    /// What to save, in `Done` or after a failed save; None otherwise.
+    /// What to save, in `Done` or after a failed save or assignment; None otherwise.
     pub(crate) fn measured_save(&mut self, name: &str) -> Option<MeasuredSave> {
-        if !matches!(self.phase, Phase::Done(_) | Phase::SaveFailed) {
+        if !matches!(
+            self.phase,
+            Phase::Done(_) | Phase::SaveFailed | Phase::AssignFailed
+        ) {
             return None;
         }
         let (result, device, calibration) = (
@@ -499,7 +544,7 @@ impl HearingSession {
             left: result.left.clone(),
             right: result.right.clone(),
             flags: result.flags.clone(),
-            app_version: env!("CARGO_PKG_VERSION").into(),
+            app_version: crate::VERSION.into(),
         };
         let trimmed = name.trim();
         let name = if trimmed.is_empty() {
@@ -518,6 +563,10 @@ impl HearingSession {
 
     pub(crate) fn save_failed(&mut self) {
         self.phase = Phase::SaveFailed;
+    }
+
+    pub(crate) fn assign_failed(&mut self) {
+        self.phase = Phase::AssignFailed;
     }
 
     // MARK: Running
@@ -582,7 +631,8 @@ impl HearingSession {
 
     /// Saves the volume and raises it to max, with the generator running silent. A device without
     /// a settable volume passes (the intro asks the user to set it to max). False if the generator
-    /// is not running or the volume could not be raised (then it is restored).
+    /// is not running, the volume could not be saved, or it could not be raised (then it is
+    /// restored).
     ///
     /// A snapshot still pending for the device (a restore that failed at pause, or an earlier test)
     /// is the original: it is adopted, never replaced by the volume read now, which may be max.
@@ -593,15 +643,24 @@ impl HearingSession {
         if !self.generator || !env.tone.is_playing() {
             return false;
         }
-        if let Some(now) = env.volume.snapshot(&uid) {
-            env.store.save_pending_volume(now);
-        }
-        let Some(s) = env.store.pending_volume(&uid) else {
+        if !env.volume.is_settable(&uid) {
             self.manual_volume = true;
             return true;
+        }
+        let Some(now) = env.volume.snapshot(&uid) else {
+            eprintln!("AudioCurve: could not read the volume of {uid}");
+            return false;
         };
+        let s = match env.store.save_pending_volume(now) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("AudioCurve: could not save the volume of {uid}: {e}");
+                return false;
+            }
+        };
+        let raised = env.volume.set_max(&s);
         self.snapshot = Some(s);
-        if env.volume.set_max(&uid) {
+        if raised {
             return true;
         }
         self.restore_volume(env);
@@ -611,12 +670,9 @@ impl HearingSession {
     /// Gives the volume back. What could not be restored stays pending and is retried
     /// (`AppModel::restore_pending_volumes`) until it is done or given up.
     fn restore_volume(&mut self, env: &mut Env) {
-        let Some(s) = self.snapshot.take() else {
-            return;
-        };
-        let outcomes = env.volume.restore(&s);
-        env.store
-            .update_pending_volume(&s.device_uid, s.remaining(&outcomes));
+        if let Some(s) = self.snapshot.take() {
+            restore_pending(env.volume, env.store, &s);
+        }
     }
 
     pub(crate) fn refresh_checks(&mut self, env: &mut Env) {
@@ -632,6 +688,16 @@ impl HearingSession {
         self.volume_settable = env.volume.is_settable(&uid);
         self.low_sample_rate = env.tone.sample_rate(&uid) < MIN_SAMPLE_RATE;
     }
+}
+
+/// Writes a pending snapshot back and keeps what is left of it. While the sound server is away
+/// the snapshot waits untouched: a try that cannot succeed must not count as one.
+pub(crate) fn restore_pending(volume: &mut dyn Volume, store: &ProfileStore, s: &VolumeSnapshot) {
+    if !volume.is_ready() {
+        return;
+    }
+    let outcomes = volume.restore(s);
+    store.update_pending_volume(&s.device_uid, s.remaining(&outcomes));
 }
 
 /// A xorshift source in [0, 1) seeded from the clock, for the test's gaps and catch trials.

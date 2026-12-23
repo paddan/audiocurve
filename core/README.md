@@ -35,6 +35,6 @@ The Swift `RouteDecision`, `RouteController`, `HearingTest` (except `TestPoint` 
 now in `HearingTestRecord`), `TestWarning`, `ToneSynth`, `VolumeSnapshot` and `AppMode` served
 only the Swift app and have been removed from the package; this crate is their only version now.
 
-Not ported: `OutputDeviceMonitor` (CoreAudio), `PluginChannel` (AUv3 host channel), `AppMode`
-(UI policy). Each Swift test has a Rust test with the same name in snake case, except the tests
-of those three and the ones that only guard old Swift file formats.
+Not ported: `OutputDeviceMonitor` (CoreAudio) and `AppMode` (UI policy). Each Swift test has a
+Rust test with the same name in snake case, except the tests of those two and the ones that only
+guard old Swift file formats.

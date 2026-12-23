@@ -18,10 +18,10 @@ pub struct TripleBuffer<T: Copy> {
     front: AtomicU8,
 }
 
-// SAFETY: contract is exactly one writer thread calling `write` and exactly one
-// reader thread calling `read`. The index swap through `state` hands each slot to
+// SAFETY: `write` and `read` are unsafe, and their callers promise one writer and one reader at
+// a time. The index swap through `state` hands each slot to
 // exactly one side at a time, so no slot is accessed concurrently; `back`/`front`
-// are each used by a single thread (atomics only to keep the type Sync).
+// are each used by one side only (atomics only to keep the type Sync).
 unsafe impl<T: Copy + Send> Sync for TripleBuffer<T> {}
 
 impl<T: Copy> TripleBuffer<T> {
@@ -34,8 +34,11 @@ impl<T: Copy> TripleBuffer<T> {
         }
     }
 
-    /// Single writer only. Never blocks.
-    pub fn write(&self, value: T) {
+    /// Never blocks.
+    ///
+    /// # Safety
+    /// Not concurrently with another `write`, and one call must happen before the next.
+    pub unsafe fn write(&self, value: T) {
         let back = self.back.load(Ordering::Relaxed);
         // SAFETY: the writer exclusively owns the back slot.
         unsafe { *self.slots[back as usize].get() = value };
@@ -43,8 +46,11 @@ impl<T: Copy> TripleBuffer<T> {
         self.back.store(prev & 3, Ordering::Relaxed);
     }
 
-    /// Single reader only. Returns the most recently written value. Never blocks.
-    pub fn read(&self) -> T {
+    /// Returns the most recently written value. Never blocks.
+    ///
+    /// # Safety
+    /// Not concurrently with another `read`, and one call must happen before the next.
+    pub unsafe fn read(&self) -> T {
         let mut front = self.front.load(Ordering::Relaxed);
         if self.state.load(Ordering::Relaxed) & DIRTY != 0 {
             let prev = self.state.swap(front, Ordering::AcqRel);

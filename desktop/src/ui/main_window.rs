@@ -1,6 +1,7 @@
 //! The main window (Swift `HostView` and `PluginView`): Bypass, Hearing test… and the status
-//! line on top; below it the plot with its header and legend, and the controls panel. While a
-//! hearing test session is open it shows the hearing test instead of the plot and controls.
+//! line on top, and the on switch while AudioCurve is off; below them the plot with its header and
+//! legend, and the controls panel. While a hearing test session is open it shows the hearing test
+//! instead of the plot and controls.
 
 use std::time::Instant;
 
@@ -32,6 +33,13 @@ const PANE_PICKER_WIDTH: f32 = 280.0;
 pub fn show(ui: &mut Ui, m: &mut AppModel, now: Instant) {
     let testing = m.hearing().is_some();
     ui.horizontal(|ui| {
+        // The menu turns AudioCurve on and off, but there may be no menu bar item to open it from.
+        if !m.settings.enabled {
+            let mut on = false;
+            if ui.checkbox(&mut on, tr("AudioCurve on")).changed() {
+                m.set_enabled(true, now);
+            }
+        }
         let mut bypass = m.bypass;
         if ui.checkbox(&mut bypass, tr("Bypass (A/B)")).changed() {
             m.set_bypass(bypass, now);

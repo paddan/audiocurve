@@ -1864,6 +1864,52 @@
         }
       }
     },
+    "Bypass – %@": {
+      "localizations": {
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass – %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass – %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass – %@"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohitus – %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass – %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass – %@"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bypass – %@"
+          }
+        }
+      }
+    },
     "Cancel": {
       "localizations": {
         "da": {
@@ -2372,6 +2418,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kunde inte spara profilen"
+          }
+        }
+      }
+    },
+    "Could not save the settings for the output": {
+      "localizations": {
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indstillingerne for udgangen kunne ikke gemmes"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einstellungen für die Ausgabe konnten nicht gesichert werden"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron guardar los ajustes de la salida"
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ulostulon asetuksia ei voitu tallentaa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible d’enregistrer les réglages de la sortie"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke lagre innstillingene for utgangen"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunde inte spara inställningarna för utgången"
           }
         }
       }
@@ -7454,6 +7546,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Profilen kunde inte sparas."
+          }
+        }
+      }
+    },
+    "The profile was saved, but could not be set for %@.": {
+      "localizations": {
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profilen blev gemt, men kunne ikke vælges til %@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Profil wurde gesichert, konnte aber nicht für %@ festgelegt werden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El perfil se guardó, pero no se pudo asignar a %@."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profiili tallennettiin, mutta sitä ei voitu asettaa laitteelle %@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le profil a été enregistré, mais n’a pas pu être attribué à %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profilen ble lagret, men kunne ikke velges for %@."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profilen sparades, men kunde inte väljas för %@."
           }
         }
       }

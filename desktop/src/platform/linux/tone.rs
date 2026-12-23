@@ -4,7 +4,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use audiocurve_core::profile::Ear;
@@ -17,15 +17,17 @@ use pw::stream::{StreamFlags, StreamListener, StreamRc, StreamState};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::audio::sink_for_uid;
-use super::pw::{Cmd, Pw};
+use super::pw::{Cmd, Graph, Pw};
 use super::sink::{RATE, format_pod};
 use crate::platform::TestTone;
 use crate::platform::output_identity::output_rate;
-use crate::platform::tone_guard::sanitize;
+use crate::platform::tone_guard::{check_channels, sanitize};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToneCmd {
     Tone {
+        /// Counts up from 1; `ToneState::finished` tells when it has been rendered.
+        id: u64,
         ear: Ear,
         frequency_hz: f64,
         level_dbfs: Option<f64>,
@@ -33,13 +35,18 @@ pub enum ToneCmd {
     Silence,
 }
 
-/// Set on the PipeWire thread, read by the UI.
+/// Set on the PipeWire and data threads, read by the UI.
 #[derive(Debug, Default)]
 pub struct ToneState {
+    /// The stream is Streaming. (Paused, it exists but plays nothing.)
     streaming: AtomicBool,
+    /// The data thread has written a cycle.
+    started: AtomicBool,
+    /// The last tone rendered to its end.
+    finished: AtomicU64,
 }
 
-/// How long `start` waits for the stream to run.
+/// How long `start` waits for the stream to run and write its first cycle.
 const START_WAIT: Duration = Duration::from_secs(2);
 /// Frames per synth call; the scratch buffers live on the data thread's stack.
 const CHUNK: usize = 256;
@@ -49,6 +56,8 @@ const FRAMES: usize = 512;
 struct Running {
     commands: Producer<ToneCmd>,
     state: Arc<ToneState>,
+    /// The last tone asked for, also when it did not fit in the ring.
+    requested: u64,
 }
 
 pub struct LinuxTestTone {
@@ -62,6 +71,11 @@ impl LinuxTestTone {
     }
 }
 
+fn sink_channels(graph: &Graph, name: &str) -> u32 {
+    let sink = graph.sinks.iter().find(|s| s.name == name);
+    sink.map_or(0, |s| s.channels)
+}
+
 impl TestTone for LinuxTestTone {
     fn start(&mut self, uid: &str) -> Result<(), String> {
         self.stop();
@@ -70,19 +84,29 @@ impl TestTone for LinuxTestTone {
         let (commands, consumer) = RingBuffer::<ToneCmd>::new(16);
         let state = Arc::new(ToneState::default());
         self.pw.send(Cmd::StartTone {
-            target,
+            target: target.clone(),
             commands: consumer,
             state: state.clone(),
         });
         let started = Instant::now();
-        while !state.streaming.load(Ordering::Acquire) {
+        while !(state.streaming.load(Ordering::Acquire) && state.started.load(Ordering::Acquire)) {
             if started.elapsed() > START_WAIT {
                 self.pw.send(Cmd::StopTone);
                 return Err(format!("the tone stream to {uid} did not start"));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        self.running = Some(Running { commands, state });
+        // Not before: an output has no channels until it is set up, and a playing one is.
+        let channels = sink_channels(&self.pw.graph(), &target);
+        if let Err(e) = check_channels(channels) {
+            self.pw.send(Cmd::StopTone);
+            return Err(e);
+        }
+        self.running = Some(Running {
+            commands,
+            state,
+            requested: 0,
+        });
         Ok(())
     }
 
@@ -94,9 +118,11 @@ impl TestTone for LinuxTestTone {
             return;
         };
         let (frequency_hz, level_dbfs) = sanitize(frequency_hz, level_dbfs);
+        running.requested += 1;
         if running
             .commands
             .push(ToneCmd::Tone {
+                id: running.requested,
                 ear,
                 frequency_hz,
                 level_dbfs,
@@ -105,6 +131,12 @@ impl TestTone for LinuxTestTone {
         {
             eprintln!("AudioCurve: the tone's command ring is full");
         }
+    }
+
+    fn is_tone_finished(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|r| r.state.finished.load(Ordering::Acquire) == r.requested)
     }
 
     fn is_playing(&self) -> bool {
@@ -141,6 +173,9 @@ impl Drop for LinuxTestTone {
 struct ToneData {
     commands: Consumer<ToneCmd>,
     synth: ToneSynth,
+    /// The tone the synth is on, until it has been rendered to its end.
+    playing: Option<u64>,
+    state: Arc<ToneState>,
 }
 
 impl ToneData {
@@ -150,11 +185,18 @@ impl ToneData {
         while let Ok(c) = self.commands.pop() {
             match c {
                 ToneCmd::Tone {
+                    id,
                     ear,
                     frequency_hz,
                     level_dbfs,
-                } => self.synth.start(ear, frequency_hz, level_dbfs),
-                ToneCmd::Silence => self.synth = ToneSynth::new(f64::from(RATE)),
+                } => {
+                    self.synth.start(ear, frequency_hz, level_dbfs);
+                    self.playing = Some(id);
+                }
+                ToneCmd::Silence => {
+                    self.synth = ToneSynth::new(f64::from(RATE));
+                    self.playing = None;
+                }
             }
         }
         let Some(mut b) = s.dequeue_buffer() else {
@@ -191,6 +233,12 @@ impl ToneData {
         *c.offset_mut() = 0;
         *c.stride_mut() = 8;
         *c.size_mut() = (frames * 8) as _;
+        self.state.started.store(true, Ordering::Release);
+        if self.synth.is_finished()
+            && let Some(id) = self.playing.take()
+        {
+            self.state.finished.store(id, Ordering::Release);
+        }
     }
 }
 
@@ -233,6 +281,8 @@ pub fn start_tone(
     let data = ToneData {
         commands,
         synth: ToneSynth::new(f64::from(RATE)),
+        playing: None,
+        state: state.clone(),
     };
     let flag = state.clone();
     let listener = stream
@@ -240,10 +290,8 @@ pub fn start_tone(
         .process(|s, d| d.process(s))
         // On the PipeWire thread; it must not touch the data thread's `ToneData`.
         .state_changed(move |_, _, _, new| {
-            flag.streaming.store(
-                matches!(new, StreamState::Streaming | StreamState::Paused),
-                Ordering::Release,
-            );
+            let streaming = matches!(new, StreamState::Streaming);
+            flag.streaming.store(streaming, Ordering::Release);
         })
         .register()
         .map_err(|e| e.to_string())?;

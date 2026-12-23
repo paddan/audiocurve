@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -72,6 +72,8 @@ pub struct SinkNode {
     pub bluez_codec: Option<String>,
     /// `node.network`: it plays over the network (AirPlay, RTP), not to a local device.
     pub network: bool,
+    /// Its input ports, one per channel. 0 until the session manager has set it up.
+    pub channels: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -145,6 +147,9 @@ pub enum Cmd {
         state: Arc<ToneState>,
     },
     StopTone,
+    /// Makes the next output streams fail to be created, for tests.
+    #[doc(hidden)]
+    FailNextConnects(u32),
     /// Answers on the channel once the server has seen every command before this one.
     Flush(std::sync::mpsc::Sender<()>),
 }
@@ -152,6 +157,8 @@ pub enum Cmd {
 /// The handle to the PipeWire thread. Dropping it releases the sink and stops the thread.
 pub struct Pw {
     graph: Arc<Mutex<Graph>>,
+    /// `graph` is the server's: false from a lost connection until the new graph is read.
+    connected: Arc<AtomicBool>,
     route: Arc<RouteState>,
     tx: Mutex<pw::channel::Sender<Cmd>>,
     thread: Option<JoinHandle<()>>,
@@ -163,14 +170,23 @@ impl Pw {
     /// the default change.
     pub fn start(events: EventQueue) -> Result<Pw, String> {
         let graph: Arc<Mutex<Graph>> = Arc::default();
+        let connected: Arc<AtomicBool> = Arc::default();
         let route: Arc<RouteState> = Arc::default();
         let (tx, rx) = pw::channel::channel::<Cmd>();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
         let (thread_graph, thread_route) = (graph.clone(), route.clone());
+        let thread_connected = connected.clone();
         let thread = std::thread::Builder::new()
             .name("pipewire".into())
             .spawn(move || {
-                if let Err(e) = run(thread_graph, thread_route, events, rx, &ready_tx) {
+                if let Err(e) = run(
+                    thread_graph,
+                    thread_connected,
+                    thread_route,
+                    events,
+                    rx,
+                    &ready_tx,
+                ) {
                     let _ = ready_tx.send(Err(e));
                 }
             })
@@ -178,6 +194,7 @@ impl Pw {
         match ready_rx.recv_timeout(std::time::Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(Pw {
                 graph,
+                connected,
                 route,
                 tx: Mutex::new(tx),
                 thread: Some(thread),
@@ -192,6 +209,12 @@ impl Pw {
 
     pub fn graph(&self) -> Graph {
         lock(&self.graph).clone()
+    }
+
+    /// The server is there and its graph is read. While it is not, `graph` is the old one and
+    /// commands do nothing.
+    pub fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Acquire)
     }
 
     /// The route as the PipeWire thread last left it.
@@ -333,6 +356,7 @@ impl Shared {
                 }
             }
             Cmd::StopTone => *self.tone.borrow_mut() = None,
+            Cmd::FailNextConnects(n) => owner.fail_next_connects(n),
             Cmd::Flush(_) => {}
         }
     }
@@ -387,6 +411,7 @@ enum Ended {
 /// user's own default for the next release.
 fn run(
     graph: Arc<Mutex<Graph>>,
+    connected: Arc<AtomicBool>,
     route: Arc<RouteState>,
     events: EventQueue,
     rx: pw::channel::Receiver<Cmd>,
@@ -398,13 +423,16 @@ fn run(
     let mut core = context.connect_rc(None).map_err(|e| e.to_string())?;
     let mut rx = rx;
     let first_ready = ready.clone();
+    let now_connected = connected.clone();
     let mut on_ready: Box<dyn Fn()> = Box::new(move || {
+        now_connected.store(true, Ordering::Release);
         let _ = first_ready.send(Ok(()));
     });
     let mut first = true;
     loop {
         let (ended, back) = session(&main_loop, core, &graph, &route, &events, rx, on_ready);
         rx = back;
+        connected.store(false, Ordering::Release);
         let lost = match ended {
             Ok(Ended::Quit) => return Ok(()),
             Ok(Ended::Lost { route }) => route,
@@ -427,7 +455,9 @@ fn run(
         *lock(&route.out_target) = None;
         *lock(&route.playing_to) = None;
         let events = events.clone();
+        let now_connected = connected.clone();
         on_ready = Box::new(move || {
+            now_connected.store(true, Ordering::Release);
             events.push(PlatformEvent::OutputsChanged);
             if let Some(route_id) = lost {
                 events.push(PlatformEvent::RouteStalled { route_id });
@@ -763,6 +793,7 @@ fn node_listener(node: &Node, id: u32, shared: Weak<Shared>) -> NodeListener {
                         rate: get("audio.rate").and_then(|v| v.parse().ok()),
                         bluez_codec: get("api.bluez5.codec"),
                         network: get("node.network").as_deref() == Some("true"),
+                        channels: info.n_input_ports(),
                     };
                     shared.update(|g| match g.sinks.iter_mut().find(|s| s.id == id) {
                         Some(s) => *s = sink,

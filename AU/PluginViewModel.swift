@@ -364,12 +364,16 @@ final class PluginViewModel {
 
     // MARK: Derived data for the views
 
-    /// Both prescriptions for one ear (speech and music), from the same profile and settings.
+    /// Both prescriptions for one ear (speech and music), from the same profile and settings, as
+    /// the kernel gets them.
     func fittings(_ ear: Ear) -> (speech: [BandFitting], music: [BandFitting]) {
         guard let p = profile else { return ([], []) }
         let s = strength / 100, t = tone / 100, soften = softenS / 100
-        return (FittingRule.bands(for: p, ear: ear, strength: s, tone: t, softenS: soften, prescription: .speech),
-                FittingRule.bands(for: p, ear: ear, strength: s, tone: t, softenS: soften, prescription: .music))
+        func bands(_ rx: Prescription) -> [BandFitting] {
+            FittingRule.effective(FittingRule.bands(for: p, ear: ear, strength: s, tone: t, softenS: soften, prescription: rx),
+                                  compression: compressionOn)
+        }
+        return (bands(.speech), bands(.music))
     }
 
     /// The gain per band at -45 dBFS, about the level of an /s/ in speech, of the fitting in effect.

@@ -4,7 +4,7 @@
 //! Invariant: a pending snapshot holds the user's original volume and is never replaced while it
 //! exists; it only shrinks as elements are restored or given up, and is cleared when none remain.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +33,12 @@ pub enum ElementRestore {
 pub const MAX_RESTORE_ATTEMPTS: u32 = 5;
 
 impl VolumeSnapshot {
+    /// Whether the saved elements are these and no others. The volume is raised only then: an
+    /// element that is not saved could not be restored.
+    pub fn has_exactly(&self, elements: impl IntoIterator<Item = u32>) -> bool {
+        elements.into_iter().collect::<BTreeSet<_>>().iter().eq(self.scalars.keys())
+    }
+
     /// What is still to restore after one attempt with these per-element outcomes, or None when
     /// the restore is done: every element was restored, does not accept writes, or failed
     /// `MAX_RESTORE_ATTEMPTS` times. Elements missing from `outcomes` count as not writable.

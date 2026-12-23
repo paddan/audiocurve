@@ -10,12 +10,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use audiocurve_app::engine::Engine;
+use audiocurve_app::model::app::{AppModel, Launch};
 use audiocurve_app::platform::events::EventQueue;
+use audiocurve_app::platform::fake::fake;
 use audiocurve_app::platform::linux::audio::{LinuxAudio, OUR_SINK};
 use audiocurve_app::platform::linux::journal::Journal;
 use audiocurve_app::platform::linux::pw::Pw;
 use audiocurve_app::platform::linux::volume::LinuxVolume;
 use audiocurve_app::platform::{Audio, Volume};
+use audiocurve_core::store::ProfileStore;
 use audiocurve_core::volume::VolumeSnapshot;
 
 fn hw() -> bool {
@@ -100,7 +103,7 @@ fn snapshot_set_max_and_restore_round_trip() {
     let (_pw, _audio, mut volume, uid, _restore, _dir) = start();
     let s = volume.snapshot(&uid).unwrap();
     assert!(s.scalars.contains_key(&0) && s.scalars.contains_key(&1));
-    assert!(volume.set_max(&uid));
+    assert!(volume.set_max(&s));
     let max = volume.snapshot(&uid).unwrap();
     assert!(max.scalars.values().all(|v| *v >= 0.99), "{max:?}");
     volume.restore(&s);
@@ -261,7 +264,7 @@ fn the_hearing_tests_max_volume_is_restored_while_the_route_runs() {
     });
     std::thread::sleep(Duration::from_millis(600));
     let before = volume.snapshot(&uid).unwrap();
-    assert!(volume.set_max(&uid));
+    assert!(volume.set_max(&before));
     std::thread::sleep(Duration::from_millis(600));
     volume.restore(&before);
     // Long enough for the mirror to have echoed every write both ways.
@@ -273,4 +276,85 @@ fn the_hearing_tests_max_volume_is_restored_while_the_route_runs() {
     );
     route.tear_down();
     drop(builder);
+}
+
+/// `systemctl --user <verb>` for the session's PipeWire.
+fn pipewire_service(verb: &str) {
+    let ok = Command::new("systemctl")
+        .args(["--user", verb, "pipewire", "wireplumber"])
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(ok, "systemctl --user {verb} pipewire wireplumber failed");
+}
+
+/// PipeWire is stopped; dropping this starts it again, however the test ends.
+struct Outage;
+impl Outage {
+    fn start() -> Outage {
+        pipewire_service("stop");
+        Outage
+    }
+}
+impl Drop for Outage {
+    fn drop(&mut self) {
+        pipewire_service("start");
+    }
+}
+
+/// Ticks the app in real time until `done`, or panics after `secs`.
+fn tick_until(m: &mut AppModel, what: &str, secs: u64, mut done: impl FnMut(&AppModel) -> bool) {
+    let start = Instant::now();
+    while !done(m) {
+        assert!(
+            start.elapsed() < Duration::from_secs(secs),
+            "timed out waiting for {what}"
+        );
+        m.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// PipeWire is gone for 15 s while the hearing test's volume is waiting to be restored.
+#[test]
+fn volume_survives_a_15_second_outage() {
+    if !hw() {
+        return;
+    }
+    let (pw, audio, mut volume, uid, _restore, dir) = start();
+    let store = ProfileStore::new(dir.path().join("store"));
+    let (mut platform, _control) = fake();
+    platform.audio = Box::new(audio);
+    platform.volume = Box::new(LinuxVolume::new(pw.clone()));
+    let launch = Launch {
+        from_login_item: false,
+    };
+    let mut m = AppModel::new(platform, store.clone(), launch, Instant::now());
+
+    let before = volume.snapshot(&uid).unwrap();
+    assert!(before.scalars[&0] < 0.9, "nothing to see at {before:?}");
+    store.save_pending_volume(before.clone()).unwrap();
+    assert!(volume.set_max(&before));
+    let outage = Outage::start();
+    let down = Instant::now();
+    tick_until(&mut m, "the outage to pass", 16, |_| {
+        down.elapsed() >= Duration::from_secs(15)
+    });
+    assert!(!volume.is_ready());
+    assert_eq!(store.pending_volumes(), [before.clone()], "untouched");
+
+    drop(outage);
+    tick_until(&mut m, "the volume to be restored", 15, |_| {
+        store.pending_volumes().is_empty()
+    });
+    // WirePlumber restores what it saved itself, too: ours must be the one that stays.
+    let restored = Instant::now();
+    tick_until(&mut m, "things to settle", 4, |_| {
+        restored.elapsed() >= Duration::from_secs(3)
+    });
+    let after = volume.snapshot(&uid).expect("the output is back");
+    assert!(
+        (after.scalars[&0] - before.scalars[&0]).abs() < 0.01,
+        "{before:?} became {after:?}"
+    );
+    m.quit();
 }

@@ -258,6 +258,32 @@ private struct PrescriptionCase: Decodable {
     #expect(p.limiter_enabled == 1)
 }
 
+@Test func effectiveIsWhatTheKernelGets() {
+    var profile = HearingProfile.flat()
+    profile.left = Audiogram(points: Audiogram.standardFrequencies.map { AudiogramPoint(frequencyHz: $0, thresholdDBHL: 60) })
+    let at1k = Bands.centers.firstIndex(of: 1000)!
+    for (compression, soft, loud) in [(true, 36.0, 15.0), (false, 15.0, 15.0)] {
+        let p = FittingRule.params(profile: profile, strength: 1, mpoDBFS: -3, outputGainDB: 0, mode: .speech,
+                                   compression: compression)
+        for (set, rx) in [(p.left, Prescription.speech), (p.music_left, .music)] {
+            let b = FittingRule.effective(FittingRule.bands(for: profile, ear: .left, strength: 1, prescription: rx),
+                                          compression: compression)
+            withUnsafeBytes(of: set) { raw in
+                let sent = raw.bindMemory(to: ac_band_fitting.self)
+                for i in 0..<Bands.count {
+                    #expect(sent[i].gain_soft_db == b[i].gainSoftDB)
+                    #expect(sent[i].gain_loud_db == b[i].gainLoudDB)
+                    #expect(sent[i].compression_ratio == b[i].compressionRatio)
+                }
+            }
+            if rx == .speech {
+                #expect(abs(b[at1k].gainSoftDB - soft) < 1e-9)
+                #expect(abs(b[at1k].gainLoudDB - loud) < 1e-9)
+            }
+        }
+    }
+}
+
 @Test func limiterFlagPassesThrough() {
     let p = FittingRule.params(profile: nil, strength: 0.5, mpoDBFS: -3, outputGainDB: 0, mode: .music, limiter: false)
     #expect(p.limiter_enabled == 0)

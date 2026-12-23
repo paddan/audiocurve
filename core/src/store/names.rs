@@ -47,6 +47,17 @@ pub fn unique_clean_name<'a>(raw: &str, taken: impl Iterator<Item = &'a str>) ->
         .ok_or(StoreError::NameTaken)
 }
 
+/// The name `make(base, n)` gives the `n`th copy, with `base` shortened when it would be too long:
+/// cutting the finished name could cut off what tells the copy from the original.
+pub fn copy_name(base: &str, n: usize, make: impl Fn(&str, usize) -> String) -> String {
+    let name = make(base, n);
+    let excess = name.chars().count().saturating_sub(MAX_NAME_LENGTH);
+    if excess == 0 {
+        return name;
+    }
+    make(&prefix(base, base.chars().count().saturating_sub(excess)), n)
+}
+
 /// Case-insensitive order with digit runs compared as numbers ("Beta 2" before "Beta 10").
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (la, lb) = (a.to_lowercase(), b.to_lowercase());

@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use audiocurve_app::lifecycle::{
-    CloseAction, dock_icon, next_repaint, on_close_request, should_reopen, starts_visible,
+    CloseAction, asks_for_version, dock_icon, next_repaint, on_close_request, should_reopen,
+    starts_visible,
 };
 use audiocurve_app::model::menu::tray_icon_for;
 use audiocurve_app::model::settings::AppMode;
@@ -24,6 +25,15 @@ fn closing_the_window_hides_in_background_mode_and_quits_in_foreground_mode() {
 fn a_login_item_launch_starts_hidden() {
     assert!(starts_visible(false));
     assert!(!starts_visible(true));
+}
+
+#[test]
+fn only_the_version_flag_asks_for_the_version() {
+    let asks = |args: &[&str]| asks_for_version(args.iter().map(Into::into));
+    assert!(asks(&["--version"]));
+    assert!(asks(&["--login-item", "--version"]));
+    assert!(!asks(&[]));
+    assert!(!asks(&["--login-item"]));
 }
 
 #[test]
@@ -66,50 +76,43 @@ fn tray_icon_follows_the_route_as_menu_bar_icon_does() {
     let uid = || "airpods".to_owned();
     let running = RouteTarget::Running { device_uid: uid() };
     let paused = RouteTarget::Paused { device_uid: uid() };
-    assert_eq!(tray_icon_for(&running, true, false), TrayIconState::Active);
-    assert_eq!(tray_icon_for(&paused, true, false), TrayIconState::Inactive);
-    assert_eq!(
-        tray_icon_for(&RouteTarget::Starting, true, false),
-        TrayIconState::Inactive
-    );
-    assert_eq!(
-        tray_icon_for(&RouteTarget::Off, false, false),
-        TrayIconState::Problem
-    );
+    let icon = |route: &RouteTarget, enabled| tray_icon_for(route, enabled, false, false);
+    assert_eq!(icon(&running, true), TrayIconState::Active);
+    assert_eq!(icon(&paused, true), TrayIconState::Inactive);
+    assert_eq!(icon(&RouteTarget::Starting, true), TrayIconState::Inactive);
+    assert_eq!(icon(&RouteTarget::Off, false), TrayIconState::Problem);
     for f in [
         RouteFailure::Permission,
         RouteFailure::Plugin,
         RouteFailure::Route,
     ] {
-        assert_eq!(
-            tray_icon_for(&RouteTarget::Failed(f), true, false),
-            TrayIconState::Problem
-        );
+        assert_eq!(icon(&RouteTarget::Failed(f), true), TrayIconState::Problem);
     }
 }
 
 #[test]
 fn tray_icon_is_inactive_while_a_test_owns_the_output() {
+    let paused = RouteTarget::Paused {
+        device_uid: "x".into(),
+    };
+    let icon = |route: &RouteTarget, enabled| tray_icon_for(route, enabled, true, false);
     // A test on an output that cannot be read leaves the route off, but nothing is wrong.
-    assert_eq!(
-        tray_icon_for(&RouteTarget::Off, true, true),
-        TrayIconState::Inactive
-    );
-    assert_eq!(
-        tray_icon_for(
-            &RouteTarget::Paused {
-                device_uid: "x".into()
-            },
-            true,
-            true
-        ),
-        TrayIconState::Inactive
-    );
+    assert_eq!(icon(&RouteTarget::Off, true), TrayIconState::Inactive);
+    assert_eq!(icon(&paused, true), TrayIconState::Inactive);
     // Off is off, test or not.
-    assert_eq!(
-        tray_icon_for(&RouteTarget::Off, false, true),
-        TrayIconState::Problem
-    );
+    assert_eq!(icon(&RouteTarget::Off, false), TrayIconState::Problem);
+}
+
+#[test]
+fn tray_icon_is_inactive_in_bypass_and_still_shows_problems() {
+    let running = RouteTarget::Running {
+        device_uid: "x".into(),
+    };
+    let failed = RouteTarget::Failed(RouteFailure::Permission);
+    let icon = |route: &RouteTarget, enabled| tray_icon_for(route, enabled, false, true);
+    assert_eq!(icon(&running, true), TrayIconState::Inactive);
+    assert_eq!(icon(&failed, true), TrayIconState::Problem);
+    assert_eq!(icon(&RouteTarget::Off, false), TrayIconState::Problem);
 }
 
 #[cfg(target_os = "macos")]

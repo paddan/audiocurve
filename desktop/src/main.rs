@@ -290,6 +290,12 @@ fn fake_platform() -> (
 }
 
 fn main() -> eframe::Result {
+    // Before anything touches the audio devices or the store.
+    if lifecycle::asks_for_version(std::env::args_os().skip(1)) {
+        // One literal, which `scripts/check-bundle.sh` looks for in the binary.
+        println!(concat!("AudioCurve ", env!("AUDIOCURVE_VERSION")));
+        return Ok(());
+    }
     let locale = sys_locale::get_locale().unwrap_or_default();
     i18n::set_lang(Lang::from_locale(&locale));
     #[cfg(target_os = "linux")]
