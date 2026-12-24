@@ -399,14 +399,11 @@ fn the_intro_fits_the_smallest_window() {
             uid: "headphones".into(),
             name: "Sony WH-1000XM5 Bluetooth Headphones".into(),
         };
-        f.control.set_outputs(vec![headphones], Some("headphones"));
-        f.control.emit(PlatformEvent::OutputsChanged);
-        m.tick(f.t);
         f.control.set_volume_settable(false);
         open(&mut m, f.t);
         m.hearing_start(f.t);
         until_tone(&mut m, &mut f);
-        f.control.set_outputs(vec![speakers()], Some("speakers"));
+        f.control.set_outputs(vec![headphones], Some("headphones"));
         f.control.emit(PlatformEvent::OutputsChanged);
         m.tick(f.t);
         assert_eq!(phase(&mut m), Phase::Intro);

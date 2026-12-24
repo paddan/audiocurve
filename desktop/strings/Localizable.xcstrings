@@ -8339,19 +8339,19 @@
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stäng av eventuell systemomfattande EQ eller ljudförbättring, och AudioCurves Audio Unit i andra appar."
+            "value": "Stäng av eventuell systemomfattande EQ eller ljudförbättring samt AudioCurves Audio Unit i andra appar."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå enhver systemdækkende EQ eller lydforbedring fra, og også AudioCurves Audio Unit i andre apps."
+            "value": "Slå enhver systemdækkende EQ eller lydforbedring fra, og slå også AudioCurves Audio Unit fra i andre apps."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå av eventuell systemomfattende EQ eller lydforbedring, og AudioCurves Audio Unit i andre apper."
+            "value": "Slå av eventuell systemomfattende EQ eller lydforbedring samt AudioCurves Audio Unit i andre apper."
           }
         },
         "fi": {
@@ -8375,7 +8375,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Desactiva cualquier ecualizador o mejora de sonido de todo el sistema, y la Audio Unit de AudioCurve en otras apps."
+            "value": "Desactiva cualquier ecualizador o mejora de sonido de todo el sistema, así como la Audio Unit de AudioCurve en otras apps."
           }
         }
       }
