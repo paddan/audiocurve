@@ -91,6 +91,35 @@ struct SinkStream {
     handoff: Producer<Feed>,
     returned: Consumer<Feed>,
     quantum: Arc<AtomicUsize>,
+    /// The sink still runs with nothing playing, to get its volume controls.
+    waking: bool,
+}
+
+impl SinkStream {
+    /// PipeWire (seen in 1.4) neither reports nor applies a volume on a sink that has never
+    /// run, so the volume keys would do nothing until something plays. The sink therefore runs
+    /// from the start, and is let idle once it has, since the engine would otherwise process
+    /// silence all the time. The volume keeps working while it idles.
+    fn settle(&mut self) {
+        if self.waking
+            && self.quantum.load(Ordering::Relaxed) > 0
+            && !self.volume.borrow().volumes.is_empty()
+        {
+            self.waking = false;
+            let idle = properties! { "node.always-process" => "false" };
+            // SAFETY: the stream is alive, this is the PipeWire thread, and PipeWire copies the
+            // properties. pipewire-rs has no safe wrapper.
+            unsafe {
+                pw::sys::pw_stream_update_properties(
+                    self.stream.as_raw_ptr(),
+                    idle.dict().as_raw_ptr(),
+                );
+            }
+            // The graph takes the property into account only when it is recalculated.
+            let _ = self.stream.set_active(false);
+            let _ = self.stream.set_active(true);
+        }
+    }
 }
 
 struct OutData {
@@ -453,6 +482,7 @@ impl SinkOwner {
     pub fn tick(&mut self, graph: &Graph, defaults: &dyn Defaults) {
         if let Some(sink) = self.sink.as_mut() {
             while sink.returned.pop().is_ok() {}
+            sink.settle();
         }
         if let Some(o) = self.out.as_mut() {
             if !o.works_reported && o.flags.heard.load(Ordering::Relaxed) {
@@ -494,6 +524,8 @@ impl SinkOwner {
                 *pw::keys::NODE_NAME => OUR_SINK,
                 *pw::keys::NODE_DESCRIPTION => "AudioCurve",
                 "node.virtual" => "true",
+                // Until its first quantum; see `SinkStream::settle`.
+                "node.always-process" => "true",
                 "node.latency" => format!("256/{RATE}"),
                 // One group with the output stream: one driver, one clock for both.
                 "node.group" => GROUP,
@@ -563,6 +595,7 @@ impl SinkOwner {
             returned,
             quantum,
             volume,
+            waking: true,
         })
     }
 }

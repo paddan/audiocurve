@@ -562,8 +562,8 @@ fn wav(path: &std::path::Path, secs: f64) {
     std::fs::write(path, b).unwrap();
 }
 
-/// While nothing plays, the sink does not run and reads no new routes: its queue fills up. A
-/// route it cannot take fails, and the next one works.
+/// While nothing plays, the sink does not run (apart from a moment when it is new) and reads no
+/// new routes: its queue fills up. A route it cannot take fails, and the next one works.
 #[test]
 fn a_sink_that_stopped_reading_is_replaced() {
     if !hw() {
@@ -572,6 +572,13 @@ fn a_sink_that_stopped_reading_is_replaced() {
     let s = setup();
     let uid = current_uid(&s);
     let mut builder = s.audio.route_builder(engine());
+    let first = builder.build(&uid).expect("route");
+    wait_for("the sink's volume", 3.0, || {
+        s.pw.graph().sink_volume.is_some()
+    });
+    // It idles within a tick or two of that.
+    std::thread::sleep(Duration::from_millis(300));
+    first.tear_down();
     let mut failed = false;
     for _ in 0..80 {
         let route = builder.build(&uid).expect("route");

@@ -8,7 +8,7 @@
 
 **Teknik:** Rust (`dsp/`, `core/`, `desktop/`), Swift (`AU/`, `Packages/AudioCurveCore`), Make.
 
-**Status** · Granskad mot revision `7440e60` den 22 december 2026. Alla sju etapper är genomförda. Kvar är kontrollerna före släpp och de nya fynden 36 och 37.
+**Status** · Granskad mot revision `7440e60` den 22 december 2026. Alla sju etapper är genomförda. Kvar är kontrollerna före släpp och det nya fyndet 37. Fynd 36 är åtgärdat men inte provat på riktig ljudhårdvara.
 
 ## Granskningens resultat
 
@@ -38,7 +38,7 @@ Rapporten stämmer. Inget fynd kunde avfärdas, alla 84 kodlänkar pekar rätt o
 - **5b. Den gamla utgången får den nya utgångens tak.** Vid varje byte får den ännu körande utgången den nya profilen och det nya taket tills den rivs, cirka 200 ms. Med taket 0,1 på A uppmättes 0,8168 på A, alltså 18 dB över. Till skillnad från fynd 5 krävs inga uteblivna anrop. Åtgärdas i 1.1.
 - **29b.** Vid 54–56 tecken lyckas första kopian av en profil, men den andra misslyckas. Åtgärdas i 5.5.
 - **35. README säger emot sig själv.** Avsnittet Download beskriver .deb, .rpm och AppImage, men längre ned står "There is no download for Linux yet". Åtgärdas i 7.5.
-- **36. Volymtangenterna når inte enheten när det är tyst (Linux).** Med AudioCurve på och inget ljud som spelas rapporterar PipeWire 1.4.2 ingen volym för AudioCurves sink, och `wpctl set-volume` ändrar inte enheten. När ljud spelas fungerar det. Därför faller `volume_keys_on_audiocurve_reach_the_device_and_the_input_stays_at_unity`, även på koden före etapp 3. Orsaken är inte utredd och andra PipeWire-versioner är inte provade. Inte åtgärdat.
+- **36. Volymtangenterna når inte enheten när det är tyst (Linux).** Med AudioCurve på och inget ljud som spelas rapporterar PipeWire 1.4.2 ingen volym för AudioCurves sink, och `wpctl set-volume` ändrar inte enheten. När ljud spelas fungerar det. Därför faller `volume_keys_on_audiocurve_reach_the_device_and_the_input_stays_at_unity`, även på koden före etapp 3. **Åtgärdat:** PipeWire varken rapporterar eller tillämpar en volym på en sink som aldrig har körts, eftersom dess kanalmixer skapas först vid start. Sinken körs nu från början (`node.always-process`) och får vila så snart den har körts en gång; volymen fungerar även sedan. Återskapat och provat mot PipeWire 1.4.7 med en simulerad enhet. I 1.0.5 finns felet inte. Inte provat på riktig ljudhårdvara.
 - **37. AU:n och appen skriver över varandras tilldelningar.** AU:n läser `assignments.json` bara när den skapas, och appen bara vid start och utgångsbyte. Båda skriver sedan hela filen från sin egen kopia, så den andras tilldelningar försvinner. Återskapat åt båda hållen: efter en tilldelning i AU:n var appens tilldelning till en annan utgång borta, och efter en nivåändring i appen var AU:ns borta. Fanns före etapp 4. Inte åtgärdat. **Preciserat i etapp 7:** det kräver att båda använder samma mapp. I bruk gör de inte det: AU:n sparar i sin sandlåda (`~/Library/Containers/se.lindefors.audiocurve.AudioCurveAU`) och appen i `~/Library/Application Support/audiocurve`. Flera AU-instanser delar däremot sandlådan och läser filen bara när de skapas, så enligt koden kan de skriva över varandra. Det är inte provat.
 
 ## Gemensamma villkor
