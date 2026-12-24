@@ -345,12 +345,17 @@ fn listener_with_every_warning() -> impl FnMut(&Presentation) -> bool {
     }
 }
 
-/// The main window at its smallest size.
-fn main_window_harness(m: AppModel) -> Harness<'static, AppModel> {
+/// The main window at its smallest size, with the system's font or with Inter.
+fn main_window_harness(m: AppModel, inter: bool) -> Harness<'static, AppModel> {
     let mut h = Harness::builder()
         .with_size(Vec2::from(main_window::MIN_WINDOW_SIZE))
         .with_theme(egui::Theme::Light)
-        .with_context_setup(theme::apply)
+        .with_context_setup(move |ctx: &egui::Context| {
+            theme::apply(ctx);
+            if inter {
+                theme::use_inter(ctx);
+            }
+        })
         .build_ui_state(
             |ui, m: &mut AppModel| main_window::show(ui, m, Instant::now()),
             m,
@@ -361,15 +366,16 @@ fn main_window_harness(m: AppModel) -> Harness<'static, AppModel> {
 
 /// The results in the smallest window, with every warning, a long output name and a volume the
 /// user turned up by hand: the name and the buttons are in view as they are, the warnings by
-/// scrolling.
+/// scrolling. Also with Inter, which is wider than the SF font.
 #[test]
 fn save_and_discard_stay_visible() {
     const OUTPUT: &str = "Sony WH-1000XM5 Bluetooth Headphones";
     let view = Rect::from_min_size(Pos2::ZERO, Vec2::from(main_window::MIN_WINDOW_SIZE));
     let mut outside = Vec::new();
-    let mut check = |h: &mut Harness<AppModel>, state: &str, buttons: [&str; 2]| {
+    let mut check = |h: &mut Harness<AppModel>, inter: bool, state: &str, buttons: [&str; 2]| {
         h.run();
-        let case = format!("{:?}, {state}", i18n::lang());
+        let font = if inter { "Inter" } else { "system font" };
+        let case = format!("{:?}, {font}, {state}", i18n::lang());
         let (name, assign) = (tr("Name"), trf("Use on %@", &[OUTPUT]));
         for label in [&name, &assign, &tr(buttons[0]), &tr(buttons[1])] {
             let r = h.get_by_label(label).rect();
@@ -387,7 +393,7 @@ fn save_and_discard_stay_visible() {
             outside.push(format!("{case}, last warning: {r:?}"));
         }
     };
-    for lang in [
+    let langs = [
         Lang::En,
         Lang::Sv,
         Lang::Da,
@@ -396,7 +402,8 @@ fn save_and_discard_stay_visible() {
         Lang::De,
         Lang::Fr,
         Lang::Es,
-    ] {
+    ];
+    for (lang, inter) in langs.into_iter().flat_map(|l| [(l, false), (l, true)]) {
         let (mut f, mut m) = model(lang);
         let headphones = OutputDevice {
             uid: "headphones".into(),
@@ -413,8 +420,8 @@ fn save_and_discard_stay_visible() {
             unreachable!()
         };
         assert_eq!(TestWarning::from_flags(&r.flags).len(), 8);
-        let mut h = main_window_harness(m);
-        check(&mut h, "done", ["Save", "Discard"]);
+        let mut h = main_window_harness(m, inter);
+        check(&mut h, inter, "done", ["Save", "Discard"]);
 
         // A file where the profiles folder should be makes the save fail.
         let profiles = f.dir.path().join("profiles");
@@ -422,14 +429,14 @@ fn save_and_discard_stay_visible() {
         std::fs::write(&profiles, b"").unwrap();
         h.state_mut().hearing_save("Name", true);
         assert_eq!(phase(h.state_mut()), Phase::SaveFailed);
-        check(&mut h, "save failed", ["Retry", "Discard"]);
+        check(&mut h, inter, "save failed", ["Retry", "Discard"]);
 
         // A folder where the assignments file should be makes only the assignment fail.
         std::fs::remove_file(&profiles).unwrap();
         std::fs::create_dir(f.dir.path().join("assignments.json")).unwrap();
         h.state_mut().hearing_save("Name", true);
         assert_eq!(phase(h.state_mut()), Phase::AssignFailed);
-        check(&mut h, "assign failed", ["Retry", "Close"]);
+        check(&mut h, inter, "assign failed", ["Retry", "Close"]);
     }
     assert!(
         outside.is_empty(),

@@ -10,8 +10,8 @@ use audiocurve_core::hearing_test::{
 use audiocurve_core::profile::Ear;
 use egui::{
     Align, Align2, Button, Color32, Event, FontId, Id, Key, Label, Layout, ProgressBar, Rect,
-    Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder,
-    WidgetInfo, pos2, vec2,
+    Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, TextWrapMode, Ui,
+    UiBuilder, WidgetInfo, pos2, vec2,
 };
 
 use crate::i18n::{self, Lang, tr, trf};
@@ -501,6 +501,8 @@ fn save_form(ui: &mut Ui, m: &mut AppModel, v: &View, form_id: Id, now: Instant)
                 .desired_width(320.0),
         )
         .accessible_name(tr("Name"));
+        // A long output name is cut off at the window's edge; it is whole at the top of the results.
+        ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
         ui.checkbox(&mut form.assign, trf("Use on %@", &[&v.device_name]));
     });
     ui.data_mut(|d| d.insert_temp(form_id, form.clone()));

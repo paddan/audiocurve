@@ -85,6 +85,12 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
+/// Inter even where the SF font is present, so that tests on a Mac can lay out the UI as on Linux.
+/// Call after [`apply`].
+pub fn use_inter(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions(None));
+}
+
 /// The frame of the controls panel: rounding 12, inner margin 14.
 pub fn panel_frame(style: &egui::Style) -> Frame {
     Frame::group(style).corner_radius(12).inner_margin(14)
