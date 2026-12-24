@@ -141,6 +141,21 @@ fn every_linux_wording_is_translated() {
     }
 }
 
+/// The Audio Unit exists only on the Mac, so only the Mac wording names it.
+#[test]
+fn only_the_mac_wording_names_the_audio_unit() {
+    let mac = source(Wording::Mac, Text::TurnOffOtherProcessing);
+    assert!(mac.contains("AudioCurve Audio Unit"));
+    for lang in NON_ENGLISH {
+        let v = value(mac, lang);
+        assert!(v.contains("Audio Unit"), "{lang}: {v:?}");
+    }
+    assert_eq!(
+        source(Wording::Linux, Text::TurnOffOtherProcessing),
+        "Turn off any system-wide EQ or sound enhancer."
+    );
+}
+
 #[test]
 fn mac_wording_is_unchanged() {
     assert_eq!(

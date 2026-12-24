@@ -4,8 +4,9 @@ use std::time::{Duration, Instant, SystemTime};
 use audiocurve_app::i18n::{self, Lang, formatted_date, formatted_date_time, tr, trf};
 use audiocurve_app::model::app::{AppModel, Launch};
 use audiocurve_app::model::hearing::Phase;
-use audiocurve_app::platform::PlatformEvent;
+use audiocurve_app::model::wording::{Text, source};
 use audiocurve_app::platform::fake::{FakeControl, fake};
+use audiocurve_app::platform::{PlatformEvent, Wording};
 use audiocurve_app::ui::{hearing_test, main_window, settings, theme};
 use audiocurve_core::hearing_test::{Presentation, TestWarning};
 use audiocurve_core::heartbeat::InstanceHeartbeat;
@@ -18,6 +19,17 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 const SIZE: Vec2 = Vec2::new(900.0, 720.0);
+
+const LANGS: [Lang; 8] = [
+    Lang::En,
+    Lang::Sv,
+    Lang::Da,
+    Lang::Nb,
+    Lang::Fi,
+    Lang::De,
+    Lang::Fr,
+    Lang::Es,
+];
 
 /// The language is global; tests that read texts must not run while another switches it.
 static LANG_LOCK: Mutex<()> = Mutex::new(());
@@ -364,6 +376,68 @@ fn main_window_harness(m: AppModel, inter: bool) -> Harness<'static, AppModel> {
     h
 }
 
+/// The Audio Unit in another program would change the tones, and the app cannot detect it.
+#[test]
+fn the_intro_says_to_turn_off_the_audio_unit_in_other_apps() {
+    let (f, mut m) = model(Lang::En);
+    open(&mut m, f.t);
+    let h = harness(m);
+    h.get_by_label(
+        "Turn off any system-wide EQ or sound enhancer, and the AudioCurve Audio Unit in other apps.",
+    );
+}
+
+/// The intro in the smallest window, with a long output name and the warnings of an output whose
+/// volume cannot be set after a stopped test: every line and the buttons are in view.
+#[test]
+fn the_intro_fits_the_smallest_window() {
+    let view = Rect::from_min_size(Pos2::ZERO, Vec2::from(main_window::MIN_WINDOW_SIZE));
+    let mut outside = Vec::new();
+    for (lang, inter) in LANGS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+        let (mut f, mut m) = model(lang);
+        let headphones = OutputDevice {
+            uid: "headphones".into(),
+            name: "Sony WH-1000XM5 Bluetooth Headphones".into(),
+        };
+        f.control.set_outputs(vec![headphones], Some("headphones"));
+        f.control.emit(PlatformEvent::OutputsChanged);
+        m.tick(f.t);
+        f.control.set_volume_settable(false);
+        open(&mut m, f.t);
+        m.hearing_start(f.t);
+        until_tone(&mut m, &mut f);
+        f.control.set_outputs(vec![speakers()], Some("speakers"));
+        f.control.emit(PlatformEvent::OutputsChanged);
+        m.tick(f.t);
+        assert_eq!(phase(&mut m), Phase::Intro);
+        assert!(m.hearing().unwrap().remind_volume_down());
+
+        let h = main_window_harness(m, inter);
+        let font = if inter { "Inter" } else { "system font" };
+        for label in [
+            tr(source(Wording::Mac, Text::TurnOffOtherProcessing)),
+            tr("The test controls the level itself. Turn the volume back down when it ends."),
+            tr("The test stopped because the output changed."),
+            tr("Turn the volume back down now."),
+            tr(
+                "AudioCurve cannot set the volume of this output, so the level may be off. Set the volume to max yourself before you start.",
+            ),
+            tr("Start test"),
+            tr("Cancel"),
+        ] {
+            let r = h.get_by_label(&label).rect();
+            if !view.contains_rect(r) {
+                outside.push(format!("{lang:?}, {font}, {label}: {r:?}"));
+            }
+        }
+    }
+    assert!(
+        outside.is_empty(),
+        "outside the window:\n{}",
+        outside.join("\n")
+    );
+}
+
 /// The results in the smallest window, with every warning, a long output name and a volume the
 /// user turned up by hand: the name and the buttons are in view as they are, the warnings by
 /// scrolling. Also with Inter, which is wider than the SF font.
@@ -393,17 +467,7 @@ fn save_and_discard_stay_visible() {
             outside.push(format!("{case}, last warning: {r:?}"));
         }
     };
-    let langs = [
-        Lang::En,
-        Lang::Sv,
-        Lang::Da,
-        Lang::Nb,
-        Lang::Fi,
-        Lang::De,
-        Lang::Fr,
-        Lang::Es,
-    ];
-    for (lang, inter) in langs.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+    for (lang, inter) in LANGS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
         let (mut f, mut m) = model(lang);
         let headphones = OutputDevice {
             uid: "headphones".into(),

@@ -88,7 +88,7 @@ UI names below are the English ones; in other languages, use the matching transl
 - [ ] Untick every device except the AirPods (the last ticked box cannot be unticked): with the AirPods as output, processing is on; switch the output to the hearing aids (or turn the AirPods off) and the sound passes through unchanged, with "Paused – <device> is the output" shown.
 - [ ] The switch is a smooth fade, without a click or a gap.
 - [ ] A remembered device that is not connected shows "(not connected)" in the menu.
-- [ ] The selection is shared by every instance (host app and SoundSource) and survives a restart.
+- [ ] The selection survives a restart. The app and the Audio Unit (e.g. in SoundSource) each have their own: a change in one does not show up in the other.
 
 ## System-wide app (2.0)
 
@@ -103,7 +103,7 @@ Before testing a Debug build, make sure its plugin is the registered one (see th
 - [ ] Output at 44.1, 48 and 96 kHz (Audio MIDI Setup): sound correct at each, including a change while playing.
 - [ ] Latency: a video with speech has no visible lip-sync error. Note the measured figure (loopback recording): ____ ms.
 - [ ] One hour of mixed listening without dropouts.
-- [ ] SoundSource also running AudioCurve on the same output: the panel shows the "processed twice" warning within a few seconds.
+- [ ] SoundSource also running AudioCurve on the same output: the panel shows no "processed twice" warning, since the app cannot see the Audio Unit (the warning only covers other copies of the app). Turn the effect off in SoundSource afterwards.
 - [ ] Quit the app while audio plays: the sound continues unprocessed.
 - [ ] The panel's Profile picker and Active on match the window, in both directions.
 - [ ] The Dock icon shows only while the window is open (background mode).
@@ -114,7 +114,7 @@ Before testing a Debug build, make sure its plugin is the registered one (see th
 - [ ] The audiogram is still there after restarting the host app.
 - [ ] Save As, load, Rename, Duplicate and Delete work from the profile menu in the header.
 - [ ] The unsaved dot (•) appears after a change and disappears on Save.
-- [ ] The same versions show up in SoundSource.
+- [ ] The Audio Unit has its own profiles, separate from the app's: a profile saved in the app does not show up in SoundSource, and one saved in SoundSource does not show up in the app.
 
 ## Profile per output (2.2)
 
@@ -134,7 +134,7 @@ Needs two saved profiles, A and B, and two outputs (here the speakers and the Ai
 
 Run with AirPods (or other headphones with a settable volume). Before each test, set the volume to max by hand once and check the first tones: none may sound unexpectedly loud.
 
-- [ ] Full test on AirPods: "Hearing test…" shows the intro with "Output: AirPods …", the checklist (including the Do Not Disturb and system-wide EQ lines) and "In-ear" preselected. Start: the volume goes to max, tones come right ear first, then left; the progress counts to 24. Space and the "I hear it" button both answer; holding Space does not answer the next tone.
+- [ ] Full test on AirPods: "Hearing test…" shows the intro with "Output: AirPods …", the checklist (including the Do Not Disturb line and the one about system-wide EQ and the AudioCurve Audio Unit in other apps) and "In-ear" preselected. Start: the volume goes to max, tones come right ear first, then left; the progress counts to 24. Space and the "I hear it" button both answer; holding Space does not answer the next tone.
 - [ ] No tone sounds unexpectedly loud (start with the volume already at max to compare); tones step up gently above 80 dB HL.
 - [ ] At the end, the volume is back where it was, the result shows both ears (right red circles, left blue crosses), "Relative to <device>", any flags as warnings, and the name "<device> – <date>" with "Use on <device>" ticked.
 - [ ] Save: the window goes back to the plugin; the profile is in the profile list, assigned to the AirPods and active.
@@ -146,7 +146,7 @@ Run with AirPods (or other headphones with a settable volume). Before each test,
 - [ ] Disconnect the AirPods mid-test, run a test on another output, then reconnect the AirPods: the AirPods get their own original volume back.
 - [ ] Close the window mid-test: the test stops and the volume is restored; reopening shows the intro with a message.
 - [ ] Quit from the menu mid-test: the volume is restored.
-- [ ] SoundSource running AudioCurve: the intro names it and Start is disabled; starting it during a test stops the test.
+- [ ] SoundSource running AudioCurve: the app cannot see it, so the intro does not name it or block the test because of it. Turn the effect off in SoundSource before the test, as the intro says.
 - [ ] Play music in another app: the intro warns and Start is disabled; started during the test, the test pauses, the volume goes back down at once, and Resume (after stopping the music) raises it again.
 - [ ] Mute the output: the intro says to unmute it and Start is disabled.
 - [ ] An output without a settable volume (e.g. HDMI): the intro says to set the volume to max yourself and to turn it back down when the test ends (no "The volume is restored afterwards"); the test runs. The result screen says "Turn the volume back down now."; so does the intro after Cancel mid-test (Cancel goes back to the intro instead of closing) and after a stopped test.
@@ -219,7 +219,7 @@ Known: the plugin's name in the hosts' effect lists comes from Info.plist and is
 - [ ] The login item: tick **Launch at login**, log out and in; AudioCurve starts with its window closed. Untick it; it no longer starts at login (System Settings › General › Login Items agrees).
 - [ ] Both background modes: with **Process all sound in the background** on, closing the window keeps processing and removes the Dock icon; opening the app icon again shows the window. With it off, the app starts with **Bypass (A/B)** ticked, processes while it is unticked, and quits (tearing the route down) when the window closes.
 - [ ] All eight languages render: with English, Swedish, Danish, Norwegian Bokmål, Finnish, German, French and Spanish as the first language, the window, the menu, Settings and the system audio prompt are translated and nothing is cut off or shows as boxes.
-- [ ] The AUv3 still loads in a host: `pluginkit -m -i se.lindefors.audiocurve.AudioCurveAU` lists it, and SoundSource (or another host) loads the AudioCurve effect and processes sound with the same profiles.
+- [ ] The AUv3 still loads in a host: `pluginkit -m -i se.lindefors.audiocurve.AudioCurveAU` lists it, and SoundSource (or another host) loads the AudioCurve effect and processes sound with the Audio Unit's own profiles, separate from the app's.
 
 ## Linux
 

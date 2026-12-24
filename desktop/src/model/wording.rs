@@ -7,14 +7,16 @@ use crate::platform::Wording;
 pub enum Text {
     BackgroundExplain,
     StopOtherSound,
+    TurnOffOtherProcessing,
     ShowInMenuBar,
     ReopenFromIcon,
 }
 
 impl Text {
-    pub const ALL: [Text; 4] = [
+    pub const ALL: [Text; 5] = [
         Text::BackgroundExplain,
         Text::StopOtherSound,
+        Text::TurnOffOtherProcessing,
         Text::ShowInMenuBar,
         Text::ReopenFromIcon,
     ];
@@ -31,6 +33,12 @@ pub fn source(w: Wording, t: Text) -> &'static str {
         }
         (Wording::Mac, Text::StopOtherSound) => "Stop other sound on the Mac.",
         (Wording::Linux, Text::StopOtherSound) => "Stop other sound on the computer.",
+        (Wording::Mac, Text::TurnOffOtherProcessing) => {
+            "Turn off any system-wide EQ or sound enhancer, and the AudioCurve Audio Unit in other apps."
+        }
+        (Wording::Linux, Text::TurnOffOtherProcessing) => {
+            "Turn off any system-wide EQ or sound enhancer."
+        }
         (Wording::Mac, Text::ShowInMenuBar) => "Show in menu bar",
         (Wording::Linux, Text::ShowInMenuBar) => "Show in system tray",
         (Wording::Mac, Text::ReopenFromIcon) => {

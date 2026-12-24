@@ -65,6 +65,16 @@ EXTRA = {
         "AudioCurve traite le son que lit votre Mac pour l’adapter à votre audition.",
         "AudioCurve procesa el sonido que reproduce tu Mac para que se adapte a tu audición.",
     ])),
+    # The hearing test's intro on the Mac (desktop/src/model/wording.rs).
+    "Turn off any system-wide EQ or sound enhancer, and the AudioCurve Audio Unit in other apps.": dict(zip(LANGS, [
+        "Stäng av eventuell systemomfattande EQ eller ljudförbättring, och AudioCurves Audio Unit i andra appar.",
+        "Slå enhver systemdækkende EQ eller lydforbedring fra, og også AudioCurves Audio Unit i andre apps.",
+        "Slå av eventuell systemomfattende EQ eller lydforbedring, og AudioCurves Audio Unit i andre apper.",
+        "Poista käytöstä kaikki järjestelmänlaajuiset taajuuskorjaimet ja äänenparantajat sekä AudioCurven Audio Unit muissa sovelluksissa.",
+        "Schalten Sie systemweite EQs oder Klangverbesserer sowie die Audio Unit von AudioCurve in anderen Apps aus.",
+        "Désactivez tout égaliseur ou amélioration du son à l’échelle du système, ainsi que l’Audio Unit d’AudioCurve dans les autres apps.",
+        "Desactiva cualquier ecualizador o mejora de sonido de todo el sistema, y la Audio Unit de AudioCurve en otras apps.",
+    ])),
     # The title of the Settings window (macOS names it itself).
     "Settings": dict(zip(LANGS, [
         "Inställningar", "Indstillinger", "Innstillinger", "Asetukset",

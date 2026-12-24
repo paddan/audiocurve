@@ -8334,6 +8334,52 @@
         }
       }
     },
+    "Turn off any system-wide EQ or sound enhancer, and the AudioCurve Audio Unit in other apps.": {
+      "localizations": {
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stäng av eventuell systemomfattande EQ eller ljudförbättring, och AudioCurves Audio Unit i andra appar."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå enhver systemdækkende EQ eller lydforbedring fra, og også AudioCurves Audio Unit i andre apps."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå av eventuell systemomfattende EQ eller lydforbedring, og AudioCurves Audio Unit i andre apper."
+          }
+        },
+        "fi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poista käytöstä kaikki järjestelmänlaajuiset taajuuskorjaimet ja äänenparantajat sekä AudioCurven Audio Unit muissa sovelluksissa."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalten Sie systemweite EQs oder Klangverbesserer sowie die Audio Unit von AudioCurve in anderen Apps aus."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactivez tout égaliseur ou amélioration du son à l’échelle du système, ainsi que l’Audio Unit d’AudioCurve dans les autres apps."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desactiva cualquier ecualizador o mejora de sonido de todo el sistema, y la Audio Unit de AudioCurve en otras apps."
+          }
+        }
+      }
+    },
     "Turn off any system-wide EQ or sound enhancer.": {
       "localizations": {
         "da": {
