@@ -140,7 +140,10 @@ fn intro(ui: &mut Ui, m: &mut AppModel, v: &View, now: Instant) {
             ui,
             &tr("Turn on Do Not Disturb so alerts don't play during the test."),
         );
-        bullet(ui, &tr("Turn off any system-wide EQ or sound enhancer."));
+        bullet(
+            ui,
+            &tr(wording::source(m.wording(), Text::TurnOffOtherProcessing)),
+        );
         bullet(
             ui,
             &tr(if v.volume_settable {
