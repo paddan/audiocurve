@@ -233,6 +233,7 @@ leftover `audiocurve` node.
 - [ ] The window: it has the desktop's own frame and buttons. With **Process all sound in the background** on, closing it keeps processing; **Open AudioCurve…** in the tray menu, and starting AudioCurve again from the application menu or a terminal, both show it again, and no second AudioCurve starts.
 - [ ] Output switching: pick another output in the desktop's sound settings while music plays; the sound moves to it, with that output's profile, and AudioCurve is the default again.
 - [ ] Volume keys: the slider and the media keys change the device's volume (not the loudness going into AudioCurve), and mute mutes the device.
+- [ ] Volume keys in silence: with AudioCurve on and nothing played since it started, the slider starts at the device's volume, and the media keys and mute change the device. Start music: the volume does not jump. Stop it, wait 10 s and try the keys again.
 - [ ] Hearing test: the tones play on the device, pulsed, starting with the right ear; cancelling puts the volume back.
 - [ ] Quit: **Quit AudioCurve** in the tray menu ends it and puts your default output back; music keeps playing.
 - [ ] A crash: `kill -9` AudioCurve while processing, then start it again; your own default output is back before anything else happens.

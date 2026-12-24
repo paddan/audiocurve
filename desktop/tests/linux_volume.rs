@@ -191,6 +191,57 @@ fn wav(path: &std::path::Path, secs: f64) {
     std::fs::write(path, b).unwrap();
 }
 
+/// Nothing plays while the key is pressed, so the sink has no negotiated format yet.
+#[test]
+fn a_volume_set_in_silence_reaches_the_device_and_stays_when_sound_starts() {
+    if !hw() {
+        return;
+    }
+    let (pw, audio, volume, uid, _restore, dir) = start();
+    let engine = Arc::new(Engine::new(48_000.0, 4096));
+    let mut builder = audio.route_builder(Rc::new(RefCell::new(engine.clone())));
+    let route = builder.build(&uid).expect("route");
+    wait_for("audiocurve as the default", || {
+        pw.graph().default_sink.as_deref() == Some(OUR_SINK)
+    });
+    wait_for("audiocurve's volume", || pw.graph().sink_volume.is_some());
+    let before = volume.snapshot(&uid).unwrap().scalars[&0];
+    let level = if before > 0.4 { 0.3 } else { 0.5 };
+    let device_at = |v: f32| {
+        volume
+            .snapshot(&uid)
+            .is_some_and(|s| (s.scalars[&0] - v).abs() < 0.01)
+    };
+    assert!(
+        Command::new("wpctl")
+            .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &level.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    wait_for("the device at the new volume", || device_at(level));
+
+    let file = dir.path().join("tone.wav");
+    wav(&file, 3.0);
+    let mut play = Command::new("pw-play").arg(&file).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(1000));
+    let heard = engine.meters().in_rms_db[0];
+    let shown = pw.graph().sink_volume;
+    let kept = device_at(level);
+    let _ = play.kill();
+    let _ = play.wait();
+    assert!(kept, "the device's volume moved when the sound started");
+    let shown = shown.expect("audiocurve's volume");
+    assert!(
+        shown.volumes.iter().all(|v| (v - level).abs() < 0.01),
+        "the slider shows {shown:?}"
+    );
+    // The tone is at -15 dB RMS: the sink's own volume does not lower it.
+    assert!(heard > -17.0, "the input is attenuated: {heard} dB");
+    route.tear_down();
+    drop(builder);
+}
+
 #[test]
 fn a_held_volume_key_reaches_the_device_and_never_attenuates_the_input_for_long() {
     if !hw() {
