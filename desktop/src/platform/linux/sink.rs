@@ -210,9 +210,15 @@ impl SinkOwner {
         self.out.as_ref().map(|o| o.route_id)
     }
 
-    /// The sink's volume controls, while it exists and has reported them.
+    /// The sink's volume controls, once it exists, has run and has reported them. Before its
+    /// first quantum PipeWire can report 100 % and ignore what is written; the mirror would
+    /// take that for the user's choice and set the device to 100 %.
     pub fn sink_volume(&self) -> Option<SinkVolume> {
-        let v = self.sink.as_ref()?.volume.borrow().clone();
+        let sink = self.sink.as_ref()?;
+        if sink.quantum.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let v = sink.volume.borrow().clone();
         (!v.volumes.is_empty()).then_some(v)
     }
 
